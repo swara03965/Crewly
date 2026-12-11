@@ -1,0 +1,5 @@
+{"name":"crewly","private":true,"version":"1.0.0","scripts":{
+"install:all":"npm --prefix server install && npm --prefix client install",
+"db:up":"docker compose up -d","seed":"npm --prefix server run seed",
+"dev:server":"npm --prefix server run dev","dev:client":"npm --prefix client run dev",
+"build":"npm --prefix client run build","test":"npm --prefix server run test:nodb"}}

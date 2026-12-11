@@ -1,0 +1,8 @@
+# Local MongoDB for development: `docker compose up -d`
+services:
+  mongo:
+    image: mongo:7
+    ports: ["127.0.0.1:27017:27017"]
+    volumes: [crewly-mongo:/data/db]
+volumes:
+  crewly-mongo:
