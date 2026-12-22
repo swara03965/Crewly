@@ -128,7 +128,8 @@ export const CollaborationRequest = model(
     {
       creator: ref('User', { index: true, required: false }),
       provider: ref('User', { index: true }),
-      requester: ref('User', { index: true }),
+      // Optional for legacy requests created before requester metadata existed.
+      requester: ref('User', { index: true, required: false }),
       requesterRole: {
         type: String,
         enum: ['creator', 'manager'],

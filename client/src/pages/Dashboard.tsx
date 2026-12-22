@@ -35,21 +35,20 @@ export default function Dashboard() {
   const [busy, setBusy] = useState(true);
 
   const load = useCallback(async () => {
-    try {
-      const [a, b, c] = await Promise.all([
-        api("/requests"),
-        api("/projects"),
-        api("/payments"),
-      ]);
-      setReqs(a.data);
-      setProjs(b.data);
-      setPay(c.data);
-      setErr("");
-    } catch (e: any) {
-      setErr(e.message);
-    } finally {
-      setBusy(false);
-    }
+    const [a, b, c] = await Promise.allSettled([
+      api("/requests"),
+      api("/projects"),
+      api("/payments"),
+    ]);
+    const errors: string[] = [];
+    if (a.status === "fulfilled") setReqs(a.value.data);
+    else errors.push(a.reason?.message || "Could not load requests");
+    if (b.status === "fulfilled") setProjs(b.value.data);
+    else errors.push(b.reason?.message || "Could not load projects");
+    if (c.status === "fulfilled") setPay(c.value.data);
+    else errors.push(c.reason?.message || "Could not load invoices");
+    setErr(errors.join(" · "));
+    setBusy(false);
   }, []);
 
   useEffect(() => {
@@ -67,6 +66,17 @@ export default function Dashboard() {
   const run = async (path: string, body?: unknown) => {
     try {
       await act(path, body);
+      await load();
+    } catch (e: any) {
+      setErr(e.message);
+    }
+  };
+
+  const cancelRequest = async (id: string) => {
+    try {
+      await api(`/requests/${id}/cancel`, { method: "POST" });
+      setReqs((current) => current.filter((request) => request._id !== id));
+      setErr("");
       await load();
     } catch (e: any) {
       setErr(e.message);
@@ -310,7 +320,7 @@ export default function Dashboard() {
                     className="btn btn-alt mt-3"
                     onClick={() =>
                       confirm("Cancel this request?") &&
-                      run(`/requests/${q._id}/cancel`)
+                      cancelRequest(q._id)
                     }
                   >
                     Cancel request
