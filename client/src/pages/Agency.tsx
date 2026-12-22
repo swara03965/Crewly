@@ -40,6 +40,7 @@ const Err = ({ e }: { e: string }) =>
 function useLoad<T>(path: string) {
   const [data, setData] = useState<T | null>(null);
   const [err, setErr] = useState("");
+  const [loaded, setLoaded] = useState(false);
 
   const load = useCallback(
     () =>
@@ -47,8 +48,12 @@ function useLoad<T>(path: string) {
         .then((r) => {
           setData(r.data);
           setErr("");
+          setLoaded(true);
         })
-        .catch((e) => setErr(e.message)),
+        .catch((e) => {
+          setErr(e.message);
+          setLoaded(true);
+        }),
     [path],
   );
 
@@ -56,7 +61,7 @@ function useLoad<T>(path: string) {
     load();
   }, [load]);
 
-  return { data, err, setErr, load };
+  return { data, err, setErr, load, loaded };
 }
 
 function Setup({ onDone }: { onDone: () => void }) {
@@ -116,7 +121,8 @@ export function AgencyDashboard() {
     const tm = useLoad<any[]>("/agency/team");
     const [err, setErr] = useState("");
 
-    if (!mine.data && !mine.err) return <div className="skeleton h-40" />;
+    if (!mine.loaded) return <div className="skeleton h-40" />;
+    if (mine.err) return <Err e={mine.err} />;
     if (!mine.data)
       return (
         <Setup
@@ -495,6 +501,7 @@ export function AgencyTeam() {
 
   function Inner() {
     const { data, err, setErr, load } = useLoad<any[]>("/agency/team");
+    const mine = useLoad<any>("/agency/mine");
     const [inviteLink, setInviteLink] = useState("");
 
     const run = async (fn: () => Promise<unknown>) => {
@@ -506,6 +513,19 @@ export function AgencyTeam() {
         setErr(msg(x));
       }
     };
+
+    if (!mine.loaded) return <div className="skeleton h-40" />;
+    if (mine.err) return <Err e={mine.err} />;
+    if (!mine.data) {
+      return (
+        <>
+          <h1 className="text-6xl">Team</h1>
+          <div className="card mt-6 p-4 font-bold">
+            Create your agency workspace from the Dashboard before inviting team members.
+          </div>
+        </>
+      );
+    }
 
     return (
       <>

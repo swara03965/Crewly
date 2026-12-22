@@ -109,13 +109,6 @@ export default function Layout() {
           {user.role === "agency" && (
             <>
               <NavLink
-                to="/agency/dashboard"
-                className={link}
-                onClick={() => setOpen(false)}
-              >
-                Overview
-              </NavLink>
-              <NavLink
                 to="/agency/team"
                 className={link}
                 onClick={() => setOpen(false)}
