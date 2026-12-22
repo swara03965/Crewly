@@ -230,8 +230,12 @@ r.post(
     });
 
     if (existing) {
-      await AgencyMembership.create({ agency: a._id, user: existing._id, memberRole: role });
-      notify(existing._id, 'invite', `${a.name} invited you to join their agency`, '/provider/agency');
+      notify(
+        existing._id,
+        'invite',
+        `${a.name} invited you to join their agency`,
+        `/accept-invite?token=${rawToken}`,
+      );
     }
 
     res.status(201).json({
@@ -294,6 +298,9 @@ r.post(
   '/invitations/accept',
   auth,
   wrap(async (req, res) => {
+    if (req.user.role === 'provider') {
+      throw new HttpError(403, 'Providers cannot join agency workspaces');
+    }
     const { token } = z.object({ token: z.string().min(40).max(100) }).parse(req.body);
     const invitation = await AgencyInvitation.findOne({
       tokenHash: hashToken(token),
@@ -317,7 +324,7 @@ r.post(
 r.post(
   '/invitations/:id/:action(accept|decline)',
   auth,
-  requireRole('provider'),
+  requireRole('creator', 'manager'),
   wrap(async (req, res) => {
     const q = {
       _id: oid.parse(req.params.id),

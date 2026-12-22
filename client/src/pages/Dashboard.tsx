@@ -633,16 +633,38 @@ export default function Dashboard() {
 export function ManagerDashboard() {
   const { user, loading } = useAuth();
   const [data, setData] = useState<any>(null);
+  const [requests, setRequests] = useState<any[]>([]);
+  const [projects, setProjects] = useState<any[]>([]);
   const [busy, setBusy] = useState(true);
   const [err, setErr] = useState("");
 
+  const load = useCallback(async () => {
+    const [overview, requestList, projectList] = await Promise.all([
+      api("/manager/overview"),
+      api<any[]>("/requests"),
+      api<any[]>("/projects"),
+    ]);
+    setData(overview.data);
+    setRequests(requestList.data || []);
+    setProjects(projectList.data || []);
+  }, []);
+
   useEffect(() => {
     if (user?.role !== "manager") return;
-    api("/manager/overview")
-      .then((r) => setData(r.data))
+    load()
       .catch((e) => setErr(e.message))
       .finally(() => setBusy(false));
-  }, [user]);
+  }, [user, load]);
+
+  const actManagerProposal = async (path: string) => {
+    try {
+      await api(path, { method: "POST" });
+      await load();
+      setErr("");
+    } catch (e: any) {
+      setErr(e.message);
+    }
+  };
 
   if (loading || busy) return <div className="skeleton m-8 h-40" />;
   if (!user || user.role !== "manager") return <Navigate to="/" replace />;
@@ -670,6 +692,59 @@ export function ManagerDashboard() {
           <div className="mt-10 grid gap-6 md:grid-cols-2">
             <div><h2 className="text-3xl">Clients</h2>{data.clients.length === 0 ? <div className="card mt-3 p-4 font-bold">No clients assigned yet.</div> : data.clients.map((c: any) => <div className="card mt-3 p-4" key={c._id}><b>{c.name}</b><p className="text-sm">{c.contactEmail || "No contact email"}</p></div>)}</div>
             <div><h2 className="text-3xl">Upcoming tasks</h2>{deliverables.length === 0 ? <div className="card mt-3 p-4 font-bold">No tasks assigned yet.</div> : deliverables.map((d: any) => <div className="card mt-3 p-4" key={d._id}><b>{d.title}</b><p className="text-sm">{d.client?.name || "Client"} · {d.status}{d.dueDate ? ` · due ${d.dueDate.slice(0, 10)}` : ""}</p></div>)}</div>
+          </div>
+          <div className="mt-10">
+            <h2 className="text-3xl">Requests and proposals</h2>
+            {requests.length === 0 ? (
+              <div className="card mt-3 p-4 font-bold">No manager requests yet.</div>
+            ) : requests.map((request) => (
+              <div className="card mt-3 p-4" key={request._id}>
+                <div className="flex flex-wrap justify-between gap-2">
+                  <h3 className="text-2xl">{request.title}</h3>
+                  <span className="sticker bg-lime">{request.status.replaceAll("_", " ")}</span>
+                </div>
+                <p className="mt-1 text-sm font-bold">
+                  Client: {request.client?.name || "Unknown"} · Provider: {request.provider?.name || "Unknown"}
+                </p>
+                {request.proposals?.map((proposal: any) => (
+                  <div className="mt-3 border-[3px] border-ink p-3" key={proposal._id}>
+                    <b>Proposal ₹{proposal.price}</b> · {proposal.deliveryDays} days · {proposal.status.replaceAll("_", " ")}
+                    <p className="mt-1">{proposal.message}</p>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {proposal.status === "submitted" && (
+                        <button className="btn" onClick={() => actManagerProposal(`/proposals/${proposal._id}/request-owner-approval`)}>
+                          Request owner approval
+                        </button>
+                      )}
+                      {["submitted", "pending_owner_approval"].includes(proposal.status) && (
+                        <>
+                          <button className="btn btn-alt" onClick={() => actManagerProposal(`/proposals/${proposal._id}/request-changes`)}>
+                            Request changes
+                          </button>
+                          <button className="btn btn-alt" onClick={() => actManagerProposal(`/proposals/${proposal._id}/decline`)}>
+                            Reject
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ))}
+          </div>
+          <div className="mt-10">
+            <h2 className="text-3xl">Projects ({projects.length})</h2>
+            {projects.length === 0 ? (
+              <div className="card mt-3 p-4 font-bold">Approved proposals will appear here.</div>
+            ) : projects.map((project) => (
+              <div className="card mt-3 p-4" key={project._id}>
+                <div className="flex justify-between gap-2">
+                  <b>{project.title}</b>
+                  <span className="sticker bg-cobalt text-paper">{project.status.replaceAll("_", " ")}</span>
+                </div>
+                <p className="mt-1 text-sm">Client: {project.client?.name || "Unknown"}</p>
+              </div>
+            ))}
           </div>
         </>
       )}

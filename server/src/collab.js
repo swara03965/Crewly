@@ -7,13 +7,17 @@ import {
   Proposal,
   Project,
   Review,
+  Agency,
+  AgencyMembership,
+  AgencyClient,
 } from './models.js';
 import { auth, requireRole, wrap, HttpError } from './mw.js';
 import { notify } from './chat.js';
 
 const r = Router();
 const oid = z.string().regex(/^[a-f\d]{24}$/i, 'Invalid id');
-const isPart = (doc, u) => [String(doc.creator), String(doc.provider)].includes(u.id);
+const isPart = (doc, u) =>
+  [String(doc.creator), String(doc.provider), String(doc.requester)].includes(u.id);
 
 // ---- Service listings (provider-owned) ----
 const listing = z.object({
@@ -112,12 +116,37 @@ const reqBody = z.object({
   brief: z.string().trim().min(10).max(4000),
   budget: z.number().min(0).default(0),
   deadline: z.coerce.date().optional(),
+  clientId: oid.optional(),
 });
+
+async function assignedManagerClient(user, clientId) {
+  if (!clientId) {
+    throw new HttpError(400, 'Choose an assigned client for this request');
+  }
+  const membership = await AgencyMembership.findOne({
+    user: user._id,
+    status: 'active',
+    memberRole: 'manager',
+  });
+  if (!membership) {
+    throw new HttpError(403, 'You are not an active agency manager');
+  }
+
+  const client = await AgencyClient.findOne({
+    _id: clientId,
+    agency: membership.agency,
+    assignedTo: user._id,
+  });
+  if (!client) {
+    throw new HttpError(403, 'You can only request work for an assigned client');
+  }
+  return { membership, client };
+}
 
 r.post(
   '/requests',
   auth,
-  requireRole('creator'),
+  requireRole('creator', 'manager'),
   wrap(async (req, res) => {
     const d = reqBody.parse(req.body);
     const pp = await ProviderProfile.findOne({
@@ -128,10 +157,20 @@ r.post(
       throw new HttpError(404, 'Provider not found');
     }
 
-    const { providerProfileId, ...rest } = d;
+    const { providerProfileId, clientId, ...rest } = d;
+    const managerContext = req.user.role === 'manager'
+      ? await assignedManagerClient(req.user, clientId)
+      : null;
     const doc = await CollaborationRequest.create({
       ...rest,
-      creator: req.user.id,
+      ...(req.user.role === 'creator'
+        ? { creator: req.user.id, requester: req.user.id, requesterRole: 'creator' }
+        : {
+            requester: req.user.id,
+            requesterRole: 'manager',
+            agency: managerContext.membership.agency,
+            client: managerContext.client._id,
+          }),
       provider: pp.user,
     }); // creator always from the session
 
@@ -143,14 +182,26 @@ r.post(
 r.get(
   '/requests',
   auth,
-  requireRole('creator', 'provider'),
+  requireRole('creator', 'manager', 'provider', 'agency'),
   wrap(async (req, res) => {
-    const items = await CollaborationRequest.find({
-      [req.user.role]: req.user.id,
-    })
+    let filter;
+    if (req.user.role === 'agency') {
+      const agency = await Agency.findOne({ owner: req.user._id }).select('_id');
+      if (!agency) throw new HttpError(404, 'No agency workspace');
+      filter = { agency: agency._id };
+    } else {
+      const ownerField = req.user.role === 'provider'
+        ? 'provider'
+        : req.user.role === 'creator'
+          ? 'creator'
+          : 'requester';
+      filter = { [ownerField]: req.user.id };
+    }
+    const items = await CollaborationRequest.find(filter)
       .sort('-createdAt')
       .limit(50)
-      .populate('creator provider', 'name')
+      .populate('creator provider requester', 'name')
+      .populate('client', 'name contactEmail')
       .lean();
 
     const props = await Proposal.find({
@@ -184,7 +235,7 @@ r.post(
   requireRole('provider'),
   wrap(async (req, res) => {
     const rq = await ownedRequest(req.params.id, req.user, 'provider');
-    if (!['pending', 'proposal_sent'].includes(rq.status)) {
+    if (!['pending', 'proposal_sent', 'revision_requested'].includes(rq.status)) {
       throw new HttpError(409, 'Request can no longer be declined');
     }
 
@@ -233,7 +284,10 @@ r.post(
     if (!['pending', 'proposal_sent'].includes(rq.status)) {
       throw new HttpError(409, 'Request is closed');
     }
-    if (await Proposal.exists({ request: rq.id, status: 'submitted' })) {
+    if (await Proposal.exists({
+      request: rq.id,
+      status: { $in: ['submitted', 'pending_owner_approval'] },
+    })) {
       throw new HttpError(409, 'You already have an open proposal');
     }
 
@@ -246,8 +300,9 @@ r.post(
     rq.status = 'proposal_sent';
     await rq.save();
 
+    const recipient = rq.requester || rq.creator;
     notify(
-      rq.creator,
+      recipient,
       'proposal',
       `New proposal for ${rq.title}`,
       '/dashboard',
@@ -261,36 +316,19 @@ r.post(
   auth,
   requireRole('creator'),
   wrap(async (req, res) => {
-    // atomic transition prevents double-accept; price comes from the stored proposal, never the client
-    const p = await Proposal.findOneAndUpdate(
-      { _id: oid.parse(req.params.id), creator: req.user.id, status: 'submitted' },
-      { status: 'accepted' },
-      { new: true },
-    );
-    if (!p) {
-      throw new HttpError(409, 'Proposal not available');
+    const { p, rq } = await proposalRequest(req.params.id);
+    if (String(p.creator) !== req.user.id || rq.requesterRole !== 'creator') {
+      throw new HttpError(403, 'Only the request creator can accept this proposal');
+    }
+    if (!['submitted', 'changes_requested'].includes(p.status)) {
+      throw new HttpError(409, 'Proposal is not ready to accept');
     }
 
-    const rq = await CollaborationRequest.findByIdAndUpdate(
-      p.request,
-      { status: 'accepted' },
-      { new: true },
-    );
-    const project = await Project.create({
-      creator: p.creator,
-      provider: p.provider,
-      request: p.request,
-      proposal: p.id,
-      title: rq.title,
-      budget: p.price,
-    });
-
-    notify(
-      p.provider,
-      'accepted',
-      `Proposal accepted: ${rq.title}`,
-      '/dashboard',
-    );
+    p.status = 'accepted';
+    rq.status = 'accepted';
+    await Promise.all([p.save(), rq.save()]);
+    const project = await createProjectFromProposal(p, rq);
+    await notifyProposalDecision(p, rq, 'accepted', `Proposal accepted: ${rq.title}`);
     res.status(201).json({ ok: true, data: project });
   }),
 );
@@ -298,24 +336,146 @@ r.post(
 r.post(
   '/proposals/:id/decline',
   auth,
-  requireRole('creator'),
+  requireRole('creator', 'manager'),
   wrap(async (req, res) => {
-    const p = await Proposal.findOneAndUpdate(
-      { _id: oid.parse(req.params.id), creator: req.user.id, status: 'submitted' },
-      { status: 'declined' },
-      { new: true },
-    );
-    if (!p) {
-      throw new HttpError(409, 'Proposal not available');
+    const { p, rq } = await proposalRequest(req.params.id);
+    const owns = rq.requesterRole === 'creator'
+      ? String(p.creator) === req.user.id
+      : String(rq.requester) === req.user.id;
+    if (!owns) throw new HttpError(403, 'You cannot reject this proposal');
+    if (!['submitted', 'changes_requested', 'pending_owner_approval'].includes(p.status)) {
+      throw new HttpError(409, 'Proposal is no longer open');
     }
 
-    await CollaborationRequest.updateOne(
-      { _id: p.request, status: 'proposal_sent' },
-      { status: 'pending' },
+    p.status = 'rejected';
+    rq.status = 'rejected';
+    await Promise.all([p.save(), rq.save()]);
+    await notifyProposalDecision(p, rq, 'rejected', `Proposal rejected: ${rq.title}`);
+    res.json({ ok: true, data: p });
+  }),
+);
+
+r.post(
+  '/proposals/:id/request-changes',
+  auth,
+  requireRole('creator', 'manager'),
+  wrap(async (req, res) => {
+    const { p, rq } = await proposalRequest(req.params.id);
+    const owns = rq.requesterRole === 'creator'
+      ? String(p.creator) === req.user.id
+      : String(rq.requester) === req.user.id;
+    if (!owns) throw new HttpError(403, 'You cannot request changes to this proposal');
+    if (!['submitted', 'pending_owner_approval'].includes(p.status)) {
+      throw new HttpError(409, 'Proposal is no longer open');
+    }
+
+    p.status = 'changes_requested';
+    rq.status = 'revision_requested';
+    await Promise.all([p.save(), rq.save()]);
+    await notifyProposalDecision(p, rq, 'revision', `Changes requested for: ${rq.title}`);
+    res.json({ ok: true, data: p });
+  }),
+);
+
+r.post(
+  '/proposals/:id/request-owner-approval',
+  auth,
+  requireRole('manager'),
+  wrap(async (req, res) => {
+    const { p, rq } = await proposalRequest(req.params.id);
+    if (String(rq.requester) !== req.user.id || rq.requesterRole !== 'manager') {
+      throw new HttpError(403, 'You cannot submit this proposal for approval');
+    }
+    if (!['submitted', 'changes_requested'].includes(p.status)) {
+      throw new HttpError(409, 'Proposal is not ready for owner approval');
+    }
+
+    p.status = 'pending_owner_approval';
+    rq.status = 'pending_owner_approval';
+    await Promise.all([p.save(), rq.save()]);
+    await notifyProposalDecision(
+      p,
+      rq,
+      'owner_approval_requested',
+      `Owner approval requested: ${rq.title}`,
     );
     res.json({ ok: true, data: p });
   }),
 );
+
+async function ownerDecision(req, res, approved) {
+  const { p, rq } = await proposalRequest(req.params.id);
+  if (rq.requesterRole !== 'manager' || !rq.agency) {
+    throw new HttpError(409, 'This proposal does not require agency owner approval');
+  }
+  const agency = await Agency.findOne({ _id: rq.agency, owner: req.user._id });
+  if (!agency) throw new HttpError(403, 'Only the Agency Owner can decide this proposal');
+  if (p.status !== 'pending_owner_approval') {
+    throw new HttpError(409, 'Proposal is not pending owner approval');
+  }
+
+  p.status = approved ? 'accepted' : 'rejected';
+  p.ownerApprovalBy = req.user._id;
+  p.ownerApprovalAt = new Date();
+  rq.status = approved ? 'accepted' : 'rejected';
+  await Promise.all([p.save(), rq.save()]);
+
+  if (approved) {
+    const project = await createProjectFromProposal(p, rq);
+    await notifyProposalDecision(p, rq, 'owner_approved', `Proposal approved: ${rq.title}`);
+    return res.status(201).json({ ok: true, data: project });
+  }
+
+  await notifyProposalDecision(p, rq, 'owner_declined', `Proposal declined by the Agency Owner: ${rq.title}`);
+  return res.json({ ok: true, data: p });
+}
+
+r.post(
+  '/proposals/:id/owner-approve',
+  auth,
+  requireRole('agency'),
+  wrap((req, res) => ownerDecision(req, res, true)),
+);
+
+r.post(
+  '/proposals/:id/owner-decline',
+  auth,
+  requireRole('agency'),
+  wrap((req, res) => ownerDecision(req, res, false)),
+);
+
+async function createProjectFromProposal(p, rq) {
+  return Project.create({
+    creator: p.creator,
+    provider: p.provider,
+    requester: rq.requester,
+    requesterRole: rq.requesterRole,
+    agency: rq.agency,
+    client: rq.client,
+    request: p.request,
+    proposal: p.id,
+    title: rq.title,
+    budget: p.price,
+    status: 'accepted',
+  });
+}
+
+async function proposalRequest(id) {
+  const p = await Proposal.findById(oid.parse(id));
+  if (!p) throw new HttpError(404, 'Proposal not found');
+  const rq = await CollaborationRequest.findById(p.request);
+  if (!rq) throw new HttpError(404, 'Request not found');
+  return { p, rq };
+}
+
+async function notifyProposalDecision(p, rq, type, message) {
+  notify(p.provider, type, message, '/dashboard');
+  if (rq.requester) notify(rq.requester, type, message, '/dashboard');
+  if (rq.agency) {
+    const agency = await Agency.findById(rq.agency).select('owner');
+    if (agency?.owner) notify(agency.owner, type, message, '/agency/dashboard');
+  }
+}
 
 // ---- Projects & tasks (participants only; non-participants get 404 so existence isn't leaked) ----
 async function project(req) {
@@ -329,12 +489,14 @@ async function project(req) {
 r.get(
   '/projects',
   auth,
-  requireRole('creator', 'provider'),
+  requireRole('creator', 'manager', 'provider'),
   wrap(async (req, res) => {
-    const items = await Project.find({ [req.user.role]: req.user.id })
+    const ownerField = req.user.role === 'manager' ? 'requester' : req.user.role;
+    const items = await Project.find({ [ownerField]: req.user.id })
       .sort('-updatedAt')
       .limit(50)
       .populate('creator provider', 'name')
+      .populate('client', 'name contactEmail')
       .lean();
 
     const revs = await Review.find({

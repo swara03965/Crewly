@@ -119,6 +119,7 @@ export function AgencyDashboard() {
     const dl = useLoad<any[]>("/agency/deliverables");
     const cl = useLoad<any[]>("/agency/clients");
     const tm = useLoad<any[]>("/agency/team");
+    const reqs = useLoad<any[]>("/requests");
     const [err, setErr] = useState("");
 
     if (!mine.loaded) return <div className="skeleton h-40" />;
@@ -136,6 +137,7 @@ export function AgencyDashboard() {
     const all = () => {
       dl.load();
       ov.load();
+      reqs.load();
     };
 
     const run = async (fn: () => Promise<unknown>) => {
@@ -179,6 +181,47 @@ export function AgencyDashboard() {
               </div>
             ))}
           </div>
+        )}
+
+        <h2 className="mt-10 text-3xl">Manager proposal approvals</h2>
+        {!reqs.data ? (
+          <div className="skeleton mt-3 h-24" />
+        ) : reqs.data.filter((q) =>
+          q.proposals?.some((p: any) => p.status === "pending_owner_approval"),
+        ).length === 0 ? (
+          <div className="card mt-3 p-4 font-bold">
+            No proposals are waiting for approval.
+          </div>
+        ) : (
+          reqs.data
+            .filter((q) =>
+              q.proposals?.some((p: any) => p.status === "pending_owner_approval"),
+            )
+            .map((q) =>
+              q.proposals
+                .filter((p: any) => p.status === "pending_owner_approval")
+                .map((p: any) => (
+                  <div className="card mt-3 p-4" key={p._id}>
+                    <div className="flex flex-wrap justify-between gap-2">
+                      <h3 className="text-2xl">{q.title}</h3>
+                      <span className="sticker bg-orange">Pending owner approval</span>
+                    </div>
+                    <p className="mt-1 text-sm font-bold">
+                      Manager: {q.requester?.name || "Unknown"} · Client: {q.client?.name || "Unknown"} · Provider: {q.provider?.name || "Unknown"}
+                    </p>
+                    <p className="mt-2">{p.message || "No proposal message."}</p>
+                    <p className="mt-2 font-bold">₹{p.price} · {p.deliveryDays} days</p>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <button className="btn" onClick={() => run(() => api(`/proposals/${p._id}/owner-approve`, { method: "POST" }))}>
+                        Approve proposal
+                      </button>
+                      <button className="btn btn-alt" onClick={() => run(() => api(`/proposals/${p._id}/owner-decline`, { method: "POST" }))}>
+                        Decline proposal
+                      </button>
+                    </div>
+                  </div>
+                )),
+            )
         )}
 
         <h2 className="mt-10 text-3xl">New deliverable</h2>

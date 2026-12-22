@@ -22,6 +22,7 @@ export default function Talent() {
   const [repMsg, setRepMsg] = useState("");
   const [p, setP] = useState<Provider | null>(null);
   const [err, setErr] = useState("");
+  const [managerClients, setManagerClients] = useState<any[]>([]);
 
   useEffect(() => {
     api(`/providers/${id}/reviews`)
@@ -35,7 +36,12 @@ export default function Talent() {
           .catch(() => {});
       })
       .catch((e) => setErr(e.message));
-  }, [id]);
+    if (user?.role === "manager") {
+      api<any>("/manager/overview")
+        .then((r) => setManagerClients(r.data?.clients || []))
+        .catch((e) => setErr(e.message));
+    }
+  }, [id, user?.role]);
 
   if (err)
     return (
@@ -289,7 +295,7 @@ export default function Talent() {
         <p className="mt-2 text-sm font-bold">
           {p.experienceYears} yrs experience
         </p>
-        {user?.role === "creator" ? (
+        {user?.role === "creator" || user?.role === "manager" ? (
           <button
             className="btn btn-dark mt-4 w-full"
             onClick={() => setOpen(!open)}
@@ -299,7 +305,7 @@ export default function Talent() {
         ) : (
           <p className="mt-4 text-sm font-bold">
             {user ? (
-              "Only creator accounts can send collaboration requests."
+              "Only creator and manager accounts can send collaboration requests."
             ) : (
               <Link className="underline" to="/signup">
                 Sign up as a creator to hire {p.user?.name}
@@ -320,6 +326,9 @@ export default function Talent() {
                     title,
                     brief,
                     budget: Number(budget || 0),
+                  ...(user?.role === "manager"
+                    ? { clientId: (e.currentTarget.elements.namedItem("clientId") as HTMLSelectElement)?.value }
+                    : {}),
                     ...(deadline ? { deadline } : {}),
                   },
                 });
@@ -343,6 +352,31 @@ export default function Talent() {
               placeholder="Project title"
               className="input"
             />
+            {user?.role === "manager" && (
+              <label className="block text-xs font-bold">
+                Agency client
+                <select
+                  name="clientId"
+                  required
+                  className="input mt-1"
+                  defaultValue=""
+                >
+                  <option value="" disabled>
+                    Choose an assigned client
+                  </option>
+                  {managerClients.map((client) => (
+                    <option key={client._id} value={client._id}>
+                      {client.name}
+                    </option>
+                  ))}
+                </select>
+                {managerClients.length === 0 && (
+                  <span className="mt-1 block text-pink">
+                    No clients are assigned to you yet.
+                  </span>
+                )}
+              </label>
+            )}
             <textarea
               name="brief"
               required

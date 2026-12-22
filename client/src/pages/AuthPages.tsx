@@ -368,7 +368,7 @@ export function Signup() {
     await signup(payload);
   });
 
-  if (user) return <Navigate to="/discover" replace />;
+  if (user) return <Navigate to={dashboardForRole(user.role)} replace />;
 
   const up = (k: string) => (e: any) =>
     setF({ ...f, [k]: e.target.value });
@@ -460,6 +460,7 @@ export function Signup() {
             onChange={up("role")}
           >
             <option value="creator">Creator</option>
+            <option value="manager">Manager</option>
             <option value="provider">Service provider</option>
             <option value="agency">Agency</option>
           </select>
