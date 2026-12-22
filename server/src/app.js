@@ -50,6 +50,12 @@ export function buildApp() {
     express.json({ limit: '100kb' }),
   );
 
+  // API responses contain user-specific data and must never be served stale.
+  app.use('/api', (_req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    next();
+  });
+
   app.get('/api/health', (_q, r) => r.json({ ok: true }));
 
   // Connect to MongoDB before processing database-backed requests.

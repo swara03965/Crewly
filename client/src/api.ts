@@ -14,18 +14,27 @@ export async function api<T = any>(
   opts: { method?: string; body?: unknown } = {},
 ): Promise<{ data: T; meta?: any }> {
   const t = getToken();
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), 20000);
   let res: Response;
   try {
     res = await fetch("/api" + path, {
       method: opts.method || "GET",
+      cache: "no-store",
       headers: {
         "Content-Type": "application/json",
         ...(t ? { Authorization: `Bearer ${t}` } : {}),
       },
       body: opts.body ? JSON.stringify(opts.body) : undefined,
+      signal: controller.signal,
     });
-  } catch {
+  } catch (error: any) {
+    if (error?.name === "AbortError") {
+      throw new ApiError("The server took too long to respond. Please try again.");
+    }
     throw new ApiError("Cannot reach the server. Is the API running?");
+  } finally {
+    window.clearTimeout(timeout);
   }
   const j = await res.json().catch(() => ({}));
   if (!res.ok) {
