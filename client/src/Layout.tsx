@@ -101,11 +101,6 @@ export default function Layout() {
               </NavLink>
             </>
           )}
-          {user.role === "manager" && (
-            <>
-              <NavLink to="/discover" className={link} onClick={() => setOpen(false)}>Talent</NavLink>
-            </>
-          )}
           {user.role === "agency" && (
             <>
               <NavLink
