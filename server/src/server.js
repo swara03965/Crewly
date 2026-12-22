@@ -9,5 +9,8 @@ for (const k of ['MONGODB_URI', 'JWT_SECRET']) {
   }
 }
 
-await mongoose.connect(process.env.MONGODB_URI);
+await mongoose.connect(process.env.MONGODB_URI, {
+  serverSelectionTimeoutMS: 8000,
+  connectTimeoutMS: 8000,
+});
 buildApp().listen(process.env.PORT || 4000, () => console.log('CREWLY API up'));

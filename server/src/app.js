@@ -20,8 +20,14 @@ let dbPromise;
 
 async function connectDB(req, res, next) {
   try {
+    // Auth/validation gates can still be tested without a database. Production
+    // deployments must provide MONGODB_URI for database-backed requests.
+    if (!process.env.MONGODB_URI) return next();
     if (mongoose.connection.readyState !== 1) {
-      dbPromise ??= mongoose.connect(process.env.MONGODB_URI).catch((error) => {
+      dbPromise ??= mongoose.connect(process.env.MONGODB_URI, {
+        serverSelectionTimeoutMS: 8000,
+        connectTimeoutMS: 8000,
+      }).catch((error) => {
         dbPromise = null;
         throw error;
       });
@@ -38,9 +44,6 @@ async function connectDB(req, res, next) {
 export function buildApp() {
   const app = express();
 
-  // Connect to MongoDB before processing requests
-  app.use(connectDB);
-
   app.use(
     helmet(),
     cors({ origin: process.env.CLIENT_ORIGIN }),
@@ -48,6 +51,9 @@ export function buildApp() {
   );
 
   app.get('/api/health', (_q, r) => r.json({ ok: true }));
+
+  // Connect to MongoDB before processing database-backed requests.
+  app.use(connectDB);
 
   app.use(
     '/api',

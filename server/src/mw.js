@@ -50,6 +50,10 @@ export const notFound = (_req, _res, next) =>
   next(new HttpError(404, 'Route not found'));
 
 export const errorHandler = (err, _req, res, _next) => {
+  if (err.name === 'MongooseServerSelectionError' || err.name === 'MongoServerSelectionError') {
+    return res.status(503).json({ ok: false, error: 'Database unavailable' });
+  }
+
   if (err.name === 'ZodError') {
     return res.status(400).json({
       ok: false,
