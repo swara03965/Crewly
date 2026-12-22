@@ -44,6 +44,15 @@ export default function Layout() {
   const link = ({ isActive }: { isActive: boolean }) =>
     `font-bold uppercase ${isActive ? "underline decoration-4 decoration-pink underline-offset-4" : ""}`;
 
+  const dashboardPath =
+    user?.role === "manager"
+      ? "/manager/dashboard"
+      : user?.role === "agency"
+        ? "/agency/dashboard"
+        : user?.role === "admin"
+          ? "/admin"
+          : "/dashboard";
+
   const items = (
     <>
       <NavLink to="/discover" className={link} onClick={() => setOpen(false)}>
@@ -52,7 +61,7 @@ export default function Layout() {
       {user ? (
         <>
           <NavLink
-            to="/dashboard"
+            to={dashboardPath}
             className={link}
             onClick={() => setOpen(false)}
           >
@@ -94,9 +103,7 @@ export default function Layout() {
           )}
           {user.role === "manager" && (
             <>
-              <NavLink to="/manager/dashboard" className={link} onClick={() => setOpen(false)}>Dashboard</NavLink>
               <NavLink to="/discover" className={link} onClick={() => setOpen(false)}>Talent</NavLink>
-              <NavLink to="/agency/clients" className={link} onClick={() => setOpen(false)}>Clients</NavLink>
             </>
           )}
           {user.role === "agency" && (

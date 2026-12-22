@@ -593,7 +593,7 @@ export function AgencyTeam() {
 }
 
 export function AgencyClients() {
-  return <Guard role={["agency", "manager"]}>{() => <Inner />}</Guard>;
+  return <Guard role="agency">{() => <Inner />}</Guard>;
 
   function Inner() {
     const cl = useLoad<any[]>("/agency/clients");
