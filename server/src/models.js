@@ -2,7 +2,8 @@ import mongoose from 'mongoose';
 
 const { Schema, model } = mongoose;
 
-export const ROLES = ['creator', 'provider', 'agency', 'admin'];
+// Store stable machine values in MongoDB; human-readable labels belong in the UI.
+export const ROLES = ['creator', 'manager', 'provider', 'agency', 'admin'];
 
 export const User = model(
   'User',
@@ -15,6 +16,7 @@ export const User = model(
         lowercase: true,
         trim: true,
       },
+      googleId: { type: String, unique: true, sparse: true, select: false },
       passwordHash: { type: String, required: true, select: false },
       name: { type: String, required: true, trim: true, maxlength: 80 },
       role: { type: String, enum: ROLES, required: true },
@@ -414,9 +416,30 @@ export const AgencyMembership = model(
         enum: ['invited', 'active'],
         default: 'invited',
       },
+      memberRole: {
+        type: String,
+        enum: ['creator', 'manager'],
+        default: 'creator',
+      },
     },
     { timestamps: true },
   ).index({ agency: 1, user: 1 }, { unique: true }),
+);
+
+export const AgencyInvitation = model(
+  'AgencyInvitation',
+  new Schema(
+    {
+      agency: ref('Agency', { index: true }),
+      email: { type: String, required: true, lowercase: true, trim: true },
+      role: { type: String, enum: ['creator', 'manager'], required: true },
+      tokenHash: { type: String, required: true, unique: true },
+      invitedBy: ref('User'),
+      expiresAt: { type: Date, required: true, index: true },
+      acceptedAt: Date,
+    },
+    { timestamps: true },
+  ).index({ agency: 1, email: 1, acceptedAt: 1 }),
 );
 
 export const AgencyClient = model(
@@ -453,6 +476,7 @@ export const CreatorProfile = model(
   new Schema(
     {
       user: ref('User', { unique: true }),
+      avatarUrl: { type: String, maxlength: 500, default: '' },
       bio: { type: String, maxlength: 2000, default: '' },
       niche: { type: String, maxlength: 80, default: '' },
       location: { type: String, maxlength: 80, default: '' },
@@ -460,6 +484,16 @@ export const CreatorProfile = model(
       audienceSize: { type: Number, min: 0, default: 0 },
       contentGoals: { type: String, maxlength: 1000, default: '' },
       budget: { type: Number, min: 0, default: 0 },
+      skills: [{ type: String, maxlength: 40 }],
+      services: [{ type: String, maxlength: 60 }],
+      pricing: { type: String, maxlength: 500, default: '' },
+      availability: { type: String, maxlength: 40, default: 'available' },
+      portfolio: [
+        {
+          title: { type: String, maxlength: 100 },
+          url: { type: String, maxlength: 500 },
+        },
+      ],
     },
     { timestamps: true },
   ),

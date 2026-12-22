@@ -34,6 +34,8 @@ Tip: if `npm install` fails with ENOSYS/symlink errors, install on a normal loca
 2. Server: `NODE_ENV=production`, strong `JWT_SECRET`, `MONGODB_URI` (Atlas or similar), `CLIENT_ORIGIN` set to the real site origin, run `npm start` behind HTTPS.
 3. Set `PAYMENTS_DEMO=false` in production unless you want the demo "mark paid" action.
 4. Replace local-disk uploads (`server/src/assets.js`) with S3/GCS before real use; add malware scanning.
+5. For Google sign-in, create a Google OAuth Web client, set `GOOGLE_CLIENT_ID` on the API and the same value as `VITE_GOOGLE_CLIENT_ID` when building the client. Add only real HTTPS origins to Google's allowed JavaScript origins.
+6. Run `npm run seed` to create realistic marketplace data plus read-only Creator (Vedant), Manager (Sakshi), and Agency (Sayali) demo accounts. The login page opens them through `/api/auth/demo`; no demo password is embedded in the client.
 
 ## Features needing third-party credentials (not implemented)
 - Email delivery (password reset links, notifications): add an email provider. Today reset links are printed to the server console outside production and nothing is sent in production.

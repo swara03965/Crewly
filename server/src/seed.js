@@ -27,15 +27,6 @@ const SEED_PW = process.env.SEED_PASSWORD || 'Crewly@2026!';
 
 await mongoose.connect(process.env.MONGODB_URI);
 
-// Clean up legacy placeholder demo records without touching real user accounts
-const oldDemoUsers = await User.find({ isDemo: true }).select('_id').lean();
-if (oldDemoUsers.length) {
-  const ids = oldDemoUsers.map((u) => u._id);
-  await ProviderProfile.deleteMany({ $or: [{ isDemo: true }, { user: { $in: ids } }] });
-  await ServiceListing.deleteMany({ provider: { $in: ids } });
-  await User.deleteMany({ _id: { $in: ids } });
-}
-
 const pwHash = await bcrypt.hash(SEED_PW, 12);
 
 async function ensureUser({ name, email, role }) {
@@ -50,6 +41,19 @@ async function ensureUser({ name, email, role }) {
     u.status = 'active';
     await u.save();
   }
+  return u;
+}
+
+async function ensureDemoUser({ name, email, role }) {
+  const normalized = email.toLowerCase();
+  const u = await User.findOneAndUpdate(
+    { email: normalized },
+    {
+      $set: { name, email: normalized, role, isDemo: true, status: 'active' },
+      $setOnInsert: { passwordHash: await bcrypt.hash(process.env.DEMO_PASSWORD || SEED_PW, 12) },
+    },
+    { new: true, upsert: true, setDefaultsOnInsert: true },
+  );
   return u;
 }
 
@@ -517,6 +521,57 @@ if (existingClients === 0) {
   ]);
 }
 
+// Three safe, repeatable product-demo accounts. Authentication still issues a
+// normal server JWT; the client never receives or embeds these credentials.
+const demoCreator = await ensureDemoUser({ name: 'Vedant', email: 'vedant.demo@crewly.in', role: 'creator' });
+await CreatorProfile.findOneAndUpdate(
+  { user: demoCreator._id },
+  {
+    $set: {
+      avatarUrl: 'https://i.pravatar.cc/300?img=12',
+      bio: 'Tech and education creator building sharp, useful stories for India’s next generation of learners.',
+      niche: 'Tech & Education',
+      location: 'Pune, India',
+      platforms: ['YouTube', 'Instagram', 'LinkedIn'],
+      audienceSize: 84200,
+      contentGoals: 'Grow long-form educational video and build a consistent short-form series.',
+      budget: 25000,
+      skills: ['On-camera storytelling', 'Scripting', 'Community building'],
+      services: ['Creator strategy', 'Brand integrations'],
+      pricing: '₹15,000–₹40,000 per campaign',
+      availability: 'available',
+      portfolio: [
+        { title: 'AI tools for students', url: 'https://www.youtube.com/' },
+        { title: 'Study setup series', url: 'https://www.instagram.com/' },
+      ],
+    },
+  },
+  { new: true, upsert: true, runValidators: true },
+);
+
+const demoManager = await ensureDemoUser({ name: 'Sakshi', email: 'sakshi.demo@crewly.in', role: 'manager' });
+const demoAgencyOwner = await ensureDemoUser({ name: 'Sayali', email: 'sayali.demo@crewly.in', role: 'agency' });
+const demoAgency = await Agency.findOneAndUpdate(
+  { owner: demoAgencyOwner._id },
+  { $set: { owner: demoAgencyOwner._id, name: 'Sayali Studio', description: 'A demo agency workspace for creator campaigns, clients, and team operations.' } },
+  { new: true, upsert: true },
+);
+await AgencyMembership.findOneAndUpdate(
+  { agency: demoAgency._id, user: demoManager._id },
+  { $set: { agency: demoAgency._id, user: demoManager._id, status: 'active', memberRole: 'manager' } },
+  { new: true, upsert: true },
+);
+const demoClient = await AgencyClient.findOneAndUpdate(
+  { agency: demoAgency._id, name: 'Northstar Learning' },
+  { $set: { agency: demoAgency._id, name: 'Northstar Learning', contactEmail: 'hello@northstar.example', notes: 'Education launch campaign and weekly social content.', assignedTo: [demoManager._id] } },
+  { new: true, upsert: true },
+);
+await AgencyDeliverable.findOneAndUpdate(
+  { agency: demoAgency._id, client: demoClient._id, title: 'Launch campaign content plan' },
+  { $set: { agency: demoAgency._id, client: demoClient._id, title: 'Launch campaign content plan', assignee: demoManager._id, dueDate: new Date(Date.now() + 5 * 864e5), status: 'doing' } },
+  { new: true, upsert: true },
+);
+
 // Real sample collaborations, reviews, invoices, messages & calendar items (seeded once)
 async function ensureCompletedCollab({ creator, provider, title, brief, budget, deliveryDays, rating, comment, paid = true }) {
   const exists = await CollaborationRequest.findOne({ creator: creator._id, provider: provider._id, title });
@@ -817,6 +872,6 @@ if (process.env.ADMIN_EMAIL && process.env.ADMIN_PASSWORD) {
   console.log('Admin ensured:', process.env.ADMIN_EMAIL.toLowerCase());
 }
 
-console.log(`Seeded ${PROVIDERS.length} verified providers across all 6 categories, ${CREATORS.length} creators, 1 agency workspace, and live INR collaboration data.`);
+console.log(`Seeded ${PROVIDERS.length} verified providers across all 6 categories, ${CREATORS.length} creators, 1 agency workspace, live INR collaboration data, and Creator/Manager/Agency demo accounts.`);
 console.log(`Seeded account password (local dev): ${SEED_PW}`);
 await mongoose.disconnect();

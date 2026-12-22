@@ -27,6 +27,7 @@ Generated from the route definitions. "signed-in" routes additionally enforce pa
 | PATCH | `/agency/deliverables/:id` | signed-in | agency.js |
 | GET | `/agency/mine` | signed-in | agency.js |
 | GET | `/agency/overview` | agency | agency.js |
+| GET | `/manager/overview` | manager | agency.js |
 | GET | `/agency/team` | agency | agency.js |
 | DELETE | `/agency/team/:id` | agency | agency.js |
 | POST | `/agency/team/invite` | agency | agency.js |
@@ -35,6 +36,8 @@ Generated from the route definitions. "signed-in" routes additionally enforce pa
 | POST | `/auth/change-password` | signed-in | account.js |
 | POST | `/auth/forgot` | public | account.js |
 | POST | `/auth/login` | signed-in | routes.js |
+| POST | `/auth/google` | public | routes.js; verifies Google ID tokens server-side |
+| POST | `/auth/demo` | public | routes.js; server-selected read-only demo account |
 | GET | `/auth/me` | signed-in | routes.js |
 | PATCH | `/auth/me` | signed-in | account.js |
 | GET | `/auth/prefs` | signed-in | account.js |
@@ -52,7 +55,8 @@ Generated from the route definitions. "signed-in" routes additionally enforce pa
 | POST | `/conversations/:id/messages` | signed-in | chat.js |
 | GET | `/creators/me/profile` | creator | account.js |
 | PUT | `/creators/me/profile` | creator | account.js |
-| GET | `/invitations` | provider | agency.js |
+| GET | `/invitations` | signed-in | agency.js |
+| POST | `/invitations/accept` | signed-in | agency.js; validates hashed, expiring token and invited email |
 | POST | `/invitations/:id/:action(accept|decline)` | provider | agency.js |
 | GET | `/listings` | public | collab.js |
 | POST | `/listings` | provider | collab.js |

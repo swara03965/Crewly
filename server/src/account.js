@@ -4,7 +4,7 @@ import bcrypt from 'bcryptjs';
 import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import { User, PasswordReset, ContactMessage, CreatorProfile } from './models.js';
-import { auth, requireRole, wrap, HttpError } from './mw.js';
+import { auth, requireRole, protectDemo, wrap, HttpError } from './mw.js';
 
 const r = Router();
 const pw = z.string().min(10).max(128);
@@ -19,6 +19,7 @@ const sha = (t) => crypto.createHash('sha256').update(t).digest('hex');
 r.patch(
   '/auth/me',
   auth,
+  protectDemo,
   wrap(async (req, res) => {
     // name only: role/email can never be changed here
     const { name } = z
@@ -46,6 +47,7 @@ r.patch(
 r.post(
   '/auth/change-password',
   auth,
+  protectDemo,
   lim,
   wrap(async (req, res) => {
     const d = z
@@ -184,6 +186,7 @@ r.patch(
 
 const cp = z
   .object({
+    avatarUrl: z.string().url().max(500).or(z.literal('')),
     bio: z.string().max(2000),
     niche: z.string().max(80),
     location: z.string().max(80),
@@ -191,6 +194,11 @@ const cp = z
     audienceSize: z.number().min(0),
     contentGoals: z.string().max(1000),
     budget: z.number().min(0),
+    skills: z.array(z.string().max(40)).max(15),
+    services: z.array(z.string().max(60)).max(10),
+    pricing: z.string().max(500),
+    availability: z.string().max(40),
+    portfolio: z.array(z.object({ title: z.string().max(100), url: z.string().url().max(500) })).max(10),
   })
   .partial()
   .strict();
@@ -215,6 +223,7 @@ r.put(
   '/creators/me/profile',
   auth,
   requireRole('creator'),
+  protectDemo,
   wrap(async (req, res) => {
     res.json({
       ok: true,

@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import rateLimit from 'express-rate-limit';
@@ -18,14 +19,98 @@ const token = (u) =>
   jwt.sign({ sub: u.id }, process.env.JWT_SECRET, {
     expiresIn: process.env.JWT_EXPIRES_IN || '15m',
   });
-const pub = (u) => ({ id: u.id, name: u.name, email: u.email, role: u.role });
+const pub = (u) => ({ id: u.id, name: u.name, email: u.email, role: u.role, isDemo: !!u.isDemo });
+
+const googleRole = z.enum(['creator', 'manager', 'agency']);
+
+async function verifiedGoogle(credential) {
+  const clientId = process.env.GOOGLE_CLIENT_ID;
+  if (!clientId) throw new HttpError(503, 'Google sign-in is not configured');
+
+  let check;
+  try {
+    check = await fetch(
+      `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(credential)}`,
+      { signal: AbortSignal.timeout(5000) },
+    );
+  } catch {
+    throw new HttpError(503, 'Google sign-in is temporarily unavailable');
+  }
+  if (!check.ok) throw new HttpError(401, 'Google sign-in could not be verified');
+
+  const claims = await check.json();
+  if (
+    claims.aud !== clientId ||
+    !['accounts.google.com', 'https://accounts.google.com'].includes(claims.iss) ||
+    claims.email_verified !== 'true' ||
+    !claims.sub ||
+    !claims.email
+  ) {
+    throw new HttpError(401, 'Google sign-in could not be verified');
+  }
+  return claims;
+}
+
+r.post(
+  '/auth/google',
+  authLimiter,
+  wrap(async (req, res) => {
+    const d = z.object({
+      credential: z.string().min(100).max(10000),
+      role: googleRole.optional(),
+    }).parse(req.body);
+    const claims = await verifiedGoogle(d.credential);
+    const email = String(claims.email).trim().toLowerCase();
+    const [byGoogle, byEmail] = await Promise.all([
+      User.findOne({ googleId: claims.sub }).select('+passwordHash +googleId'),
+      User.findOne({ email }).select('+passwordHash +googleId'),
+    ]);
+    if (byGoogle && byEmail && String(byGoogle._id) !== String(byEmail._id)) {
+      throw new HttpError(409, 'This Google identity is linked to another account');
+    }
+
+    let u = byGoogle || byEmail;
+    if (!u) {
+      if (!d.role) {
+        return res.json({
+          ok: true,
+          data: {
+            needsRoleSelection: true,
+            googleProfile: {
+              name: String(claims.name || email.split('@')[0]).trim().slice(0, 80),
+              email,
+            },
+          },
+        });
+      }
+      u = await User.create({
+        name: String(claims.name || email.split('@')[0]).trim().slice(0, 80) || 'Crewly member',
+        email,
+        googleId: claims.sub,
+        passwordHash: await bcrypt.hash(crypto.randomBytes(32).toString('hex'), 12),
+        role: d.role,
+      });
+    } else {
+      if (u.status !== 'active') throw new HttpError(401, 'Account unavailable');
+      if (u.googleId && u.googleId !== claims.sub) throw new HttpError(409, 'This Google account is not linked to that email');
+      if (!u.googleId) {
+        u.googleId = claims.sub;
+        await u.save();
+      }
+    }
+
+    res.json({ ok: true, data: { token: token(u), user: pub(u) } });
+  }),
+);
 
 const signup = z.object({
   name: z.string().trim().min(2).max(80),
   email: z.string().trim().email().toLowerCase(),
   password: z.string().min(10).max(128),
-  role: z.enum(['creator', 'provider', 'agency']), // admin can never be self-assigned
+  role: z.enum(['creator', 'manager', 'provider', 'agency']), // admin can never be self-assigned
 });
+
+const demoRoles = z.enum(['creator', 'manager', 'agency']);
 
 r.post(
   '/auth/signup',
@@ -62,6 +147,17 @@ r.post(
       throw new HttpError(401, 'Invalid email or password');
     }
 
+    res.json({ ok: true, data: { token: token(u), user: pub(u) } });
+  }),
+);
+
+r.post(
+  '/auth/demo',
+  authLimiter,
+  wrap(async (req, res) => {
+    const { role } = z.object({ role: demoRoles }).parse(req.body);
+    const u = await User.findOne({ isDemo: true, role, status: 'active' });
+    if (!u) throw new HttpError(404, 'This demo account is not available');
     res.json({ ok: true, data: { token: token(u), user: pub(u) } });
   }),
 );

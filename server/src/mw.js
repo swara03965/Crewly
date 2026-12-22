@@ -41,6 +41,11 @@ export const requireRole =
       ? next()
       : next(new HttpError(403, 'You do not have permission to do this'));
 
+export const protectDemo = (req, _res, next) =>
+  req.user?.isDemo
+    ? next(new HttpError(403, 'Demo accounts are read-only'))
+    : next();
+
 export const notFound = (_req, _res, next) =>
   next(new HttpError(404, 'Route not found'));
 

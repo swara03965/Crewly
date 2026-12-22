@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import crypto from 'crypto';
 import { z } from 'zod';
 import {
   User,
@@ -6,14 +7,16 @@ import {
   AgencyMembership,
   AgencyClient,
   AgencyDeliverable,
+  AgencyInvitation,
 } from './models.js';
-import { auth, requireRole, wrap, HttpError } from './mw.js';
+import { auth, requireRole, protectDemo, wrap, HttpError } from './mw.js';
 import { notify } from './chat.js';
 
 // Access model (deliberately small): the agency OWNER (role "agency") has full control; ACTIVE MEMBERS (provider accounts that accepted an invite)
 // can only see clients assigned to them and deliverables assigned to them, and can update the status of their own deliverables.
 const r = Router();
 const oid = z.string().regex(/^[a-f\d]{24}$/i, 'Invalid id');
+const hashToken = (value) => crypto.createHash('sha256').update(value).digest('hex');
 
 async function ctx(user) {
   const own = await Agency.findOne({ owner: user._id });
@@ -78,6 +81,7 @@ r.post(
   '/agency',
   auth,
   requireRole('agency'),
+  protectDemo,
   wrap(async (req, res) => {
     const d = z
       .object({
@@ -101,6 +105,7 @@ r.patch(
   '/agency',
   auth,
   requireRole('agency'),
+  protectDemo,
   wrap(async (req, res) => {
     const a = await owned(req);
     a.set(
@@ -151,6 +156,33 @@ r.get(
   }),
 );
 
+r.get(
+  '/manager/overview',
+  auth,
+  requireRole('manager'),
+  wrap(async (req, res) => {
+    const membership = await AgencyMembership.findOne({
+      user: req.user._id,
+      status: 'active',
+    }).populate('agency', 'name description');
+    if (!membership) {
+      return res.json({ ok: true, data: null });
+    }
+
+    const agencyId = membership.agency._id;
+    const [clients, deliverables] = await Promise.all([
+      AgencyClient.find({ agency: agencyId, assignedTo: req.user._id })
+        .sort('name').limit(100),
+      AgencyDeliverable.find({ agency: agencyId, assignee: req.user._id })
+        .sort('dueDate').limit(100).populate('client', 'name'),
+    ]);
+    res.json({
+      ok: true,
+      data: { agency: membership.agency, clients, deliverables },
+    });
+  }),
+);
+
 // ---- Team ----
 r.get(
   '/agency/team',
@@ -172,31 +204,47 @@ r.post(
   '/agency/team/invite',
   auth,
   requireRole('agency'),
+  protectDemo,
   wrap(async (req, res) => {
     const a = await owned(req);
-    const { email } = z
+    const { email, role } = z
       .object({
         email: z.string().trim().email().toLowerCase(),
+        role: z.enum(['creator', 'manager']).default('creator'),
       })
       .parse(req.body);
 
-    const u = await User.findOne({ email, role: 'provider', status: 'active' });
-    if (!u) {
-      throw new HttpError(404, 'No provider account with that email');
-    }
-
-    if (await AgencyMembership.exists({ agency: a._id, user: u._id })) {
+    const existing = await User.findOne({ email, status: 'active' });
+    if (existing && await AgencyMembership.exists({ agency: a._id, user: existing._id })) {
       throw new HttpError(409, 'Already invited or a member');
     }
 
-    const m = await AgencyMembership.create({ agency: a._id, user: u._id });
-    notify(
-      u._id,
-      'invite',
-      `${a.name} invited you to join their agency`,
-      '/provider/agency',
-    );
-    res.status(201).json({ ok: true, data: m });
+    const rawToken = crypto.randomBytes(32).toString('hex');
+    const invitation = await AgencyInvitation.create({
+      agency: a._id,
+      email,
+      role,
+      tokenHash: hashToken(rawToken),
+      invitedBy: req.user._id,
+      expiresAt: new Date(Date.now() + 7 * 864e5),
+    });
+
+    if (existing) {
+      await AgencyMembership.create({ agency: a._id, user: existing._id, memberRole: role });
+      notify(existing._id, 'invite', `${a.name} invited you to join their agency`, '/provider/agency');
+    }
+
+    res.status(201).json({
+      ok: true,
+      data: {
+        id: invitation.id,
+        email,
+        role,
+        expiresAt: invitation.expiresAt,
+        // Replace this with an email provider in production; no secret is persisted in the URL.
+        inviteUrl: `${process.env.CLIENT_ORIGIN}/accept-invite?token=${rawToken}`,
+      },
+    });
   }),
 );
 
@@ -204,6 +252,7 @@ r.delete(
   '/agency/team/:id',
   auth,
   requireRole('agency'),
+  protectDemo,
   wrap(async (req, res) => {
     const a = await owned(req);
     const m = await AgencyMembership.findOneAndDelete({
@@ -229,15 +278,39 @@ r.delete(
 r.get(
   '/invitations',
   auth,
-  requireRole('provider'),
   wrap(async (req, res) => {
+    const [memberships, secure] = await Promise.all([
+      AgencyMembership.find({ user: req.user._id, status: 'invited' }).populate('agency', 'name description'),
+      AgencyInvitation.find({ email: req.user.email, acceptedAt: null, expiresAt: { $gt: new Date() } }).populate('agency', 'name description'),
+    ]);
     res.json({
       ok: true,
-      data: await AgencyMembership.find({
-        user: req.user._id,
-        status: 'invited',
-      }).populate('agency', 'name description'),
+      data: [...memberships, ...secure.map((x) => ({ ...x.toObject(), secure: true }))],
     });
+  }),
+);
+
+r.post(
+  '/invitations/accept',
+  auth,
+  wrap(async (req, res) => {
+    const { token } = z.object({ token: z.string().min(40).max(100) }).parse(req.body);
+    const invitation = await AgencyInvitation.findOne({
+      tokenHash: hashToken(token),
+      email: req.user.email,
+      acceptedAt: null,
+      expiresAt: { $gt: new Date() },
+    });
+    if (!invitation) throw new HttpError(404, 'Invitation is invalid, expired, or belongs to another email');
+
+    const membership = await AgencyMembership.findOneAndUpdate(
+      { agency: invitation.agency, user: req.user._id },
+      { $set: { status: 'active', memberRole: invitation.role } },
+      { upsert: true, new: true, setDefaultsOnInsert: true },
+    );
+    invitation.acceptedAt = new Date();
+    await invitation.save();
+    res.json({ ok: true, data: membership });
   }),
 );
 
@@ -305,6 +378,7 @@ r.post(
   '/agency/clients',
   auth,
   requireRole('agency'),
+  protectDemo,
   wrap(async (req, res) => {
     const a = await owned(req);
     const d = client.parse(req.body);
@@ -320,6 +394,7 @@ r.patch(
   '/agency/clients/:id',
   auth,
   requireRole('agency'),
+  protectDemo,
   wrap(async (req, res) => {
     const a = await owned(req);
     const c = await AgencyClient.findOne({
@@ -345,6 +420,7 @@ r.delete(
   '/agency/clients/:id',
   auth,
   requireRole('agency'),
+  protectDemo,
   wrap(async (req, res) => {
     const a = await owned(req);
     const c = await AgencyClient.findOneAndDelete({
@@ -394,6 +470,7 @@ r.post(
   '/agency/deliverables',
   auth,
   requireRole('agency'),
+  protectDemo,
   wrap(async (req, res) => {
     const a = await owned(req);
     const d = del.parse(req.body);
@@ -415,6 +492,7 @@ r.post(
 r.patch(
   '/agency/deliverables/:id',
   auth,
+  protectDemo,
   wrap(async (req, res) => {
     const c = await any(req);
     const x = await AgencyDeliverable.findOne({
@@ -450,6 +528,7 @@ r.delete(
   '/agency/deliverables/:id',
   auth,
   requireRole('agency'),
+  protectDemo,
   wrap(async (req, res) => {
     const a = await owned(req);
     const x = await AgencyDeliverable.findOneAndDelete({
