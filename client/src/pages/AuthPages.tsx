@@ -253,6 +253,7 @@ export function Login() {
             ["creator", "Creator", "Discover talent and manage your creator work."],
             ["manager", "Manager", "Coordinate creators, clients, and campaign tasks."],
             ["agency", "Agency", "Run an agency workspace and manage your team."],
+            ["provider", "Service provider", "Showcase your services and receive work requests."],
           ] as const).map(([role, title, description]) => (
             <button
               key={role}

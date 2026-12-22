@@ -21,7 +21,7 @@ const token = (u) =>
   });
 const pub = (u) => ({ id: u.id, name: u.name, email: u.email, role: u.role, isDemo: !!u.isDemo });
 
-const googleRole = z.enum(['creator', 'manager', 'agency']);
+const googleRole = z.enum(['creator', 'manager', 'agency', 'provider']);
 
 async function verifiedGoogle(credential) {
   const clientId = process.env.GOOGLE_CLIENT_ID;

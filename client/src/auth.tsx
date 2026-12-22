@@ -25,7 +25,7 @@ export const useAuth = () =>
     loading: boolean;
     login: (e: string, p: string) => Promise<void>;
     googleLogin: (credential: string) => Promise<GoogleAuthResult>;
-    completeGoogleSignup: (credential: string, role: "creator" | "manager" | "agency") => Promise<void>;
+    completeGoogleSignup: (credential: string, role: "creator" | "manager" | "agency" | "provider") => Promise<void>;
     demoLogin: (role: "creator" | "manager" | "agency") => Promise<void>;
     signup: (b: any) => Promise<void>;
     logout: () => void;
@@ -78,7 +78,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           if (response.data.token && response.data.user) done(response);
           return response.data;
         },
-        completeGoogleSignup: async (credential: string, role: "creator" | "manager" | "agency") =>
+        completeGoogleSignup: async (credential: string, role: "creator" | "manager" | "agency" | "provider") =>
           done(await api("/auth/google", { method: "POST", body: { credential, role } })),
         demoLogin: async (role: "creator" | "manager" | "agency") =>
           done(await api("/auth/demo", { method: "POST", body: { role } })),
