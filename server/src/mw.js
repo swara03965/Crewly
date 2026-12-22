@@ -1,7 +1,6 @@
 import jwt from 'jsonwebtoken';
 import { User } from './models.js';
 
-console.error(err); // use your error parameter's name
 export class HttpError extends Error {
   constructor(status, message, details) {
     super(message);
