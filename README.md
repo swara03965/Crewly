@@ -26,8 +26,18 @@ cd ../client && npm install && npm run dev      # app on :5173 (proxies /api)
 Tip: if `npm install` fails with ENOSYS/symlink errors, install on a normal local disk.
 
 ## Tests
-`cd server && npm run test:nodb` — validation and auth-gate tests, no database needed (22 passing when last run).
-`npm test` — also runs `test/flows.test.mjs` (needs `mongodb-memory-server`, which downloads MongoDB binaries). **Written but never executed** (the build environment had no MongoDB): request → proposal → accept → project, reviews, calendar, invoices, agency access. Expect to fix some failures on first run.
+From the repository root, using Node.js 22 or later:
+
+```sh
+npm --prefix server ci
+npm test              # all server tests, including database-backed workflows
+npm run test:nodb     # validation and authentication gates without a database
+npm run test:flows    # MongoDB-backed integration tests only
+```
+
+The integration suite starts a temporary MongoDB instance with `mongodb-memory-server` (the MongoDB binary is downloaded on the first run), creates test accounts through the HTTP API, waits for database indexes, and shuts down the server and database afterward. It does not use the development database, even if `MONGODB_URI` is set. No Docker, seeded data, payment gateway, or service credentials are required.
+
+The suite exercises request/proposal/acceptance, project tasks and approval, reviews, provider listings, calendar, demo invoices, and agency permissions. GitHub Actions installs locked server dependencies and runs the entire suite on pushes to `main` and pull requests.
 
 ## Deployment
 1. Build client: `cd client && npm run build` → serve `client/dist` from a static host/CDN and route `/api` to the server (or add a reverse proxy).
@@ -48,7 +58,7 @@ Auth + roles (creator, provider, agency, admin; admin cannot be self-assigned) �
 API reference: `API.md`.
 
 ## Known limits / not built
-- Verification status: only the client build and the no-database server tests have been run. No browser testing, no MongoDB-backed testing, no accessibility audit.
+- Verification status: the client build and server tests (including MongoDB-backed integration tests) have been run. No browser testing or accessibility audit.
 - Messaging uses 10-second polling, not websockets.
 - Milestones and a project timeline view are not built (projects have tasks and status only).
 - Agency is not a party on marketplace projects; no manager sub-roles.

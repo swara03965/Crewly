@@ -456,7 +456,7 @@ async function createProjectFromProposal(p, rq) {
     proposal: p.id,
     title: rq.title,
     budget: p.price,
-    status: 'accepted',
+    status: 'active',
   });
 }
 

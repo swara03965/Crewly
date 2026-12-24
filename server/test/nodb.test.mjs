@@ -6,9 +6,10 @@ import { start } from './http.mjs';
 
 let s;
 test.before(async () => {
+  delete process.env.MONGODB_URI;
   s = await start();
 });
-test.after(() => s.close());
+test.after(() => s?.close());
 
 const good = {
   name: 'Test User',
