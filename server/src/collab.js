@@ -324,11 +324,13 @@ r.post(
       throw new HttpError(409, 'Proposal is not ready to accept');
     }
 
-    p.status = 'accepted';
-    rq.status = 'accepted';
-    await Promise.all([p.save(), rq.save()]);
-    const project = await createProjectFromProposal(p, rq);
-    await notifyProposalDecision(p, rq, 'accepted', `Proposal accepted: ${rq.title}`);
+    const decision = await claimProposalDecision(p, rq, {
+      status: 'accepted',
+      requestStatuses: ['pending', 'proposal_sent', 'revision_requested', 'requested', 'proposed'],
+      conflict: 'Proposal is not ready to accept',
+    });
+    const project = await createProjectFromProposal(decision.proposal, decision.request);
+    await notifyProposalDecision(decision.proposal, decision.request, 'accepted', `Proposal accepted: ${rq.title}`);
     res.status(201).json({ ok: true, data: project });
   }),
 );
@@ -414,20 +416,21 @@ async function ownerDecision(req, res, approved) {
     throw new HttpError(409, 'Proposal is not pending owner approval');
   }
 
-  p.status = approved ? 'accepted' : 'rejected';
-  p.ownerApprovalBy = req.user._id;
-  p.ownerApprovalAt = new Date();
-  rq.status = approved ? 'accepted' : 'rejected';
-  await Promise.all([p.save(), rq.save()]);
+  const decision = await claimProposalDecision(p, rq, {
+    status: approved ? 'accepted' : 'rejected',
+    requestStatuses: ['pending_owner_approval'],
+    conflict: 'Proposal is not pending owner approval',
+    proposalFields: { ownerApprovalBy: req.user._id, ownerApprovalAt: new Date() },
+  });
 
   if (approved) {
-    const project = await createProjectFromProposal(p, rq);
-    await notifyProposalDecision(p, rq, 'owner_approved', `Proposal approved: ${rq.title}`);
+    const project = await createProjectFromProposal(decision.proposal, decision.request);
+    await notifyProposalDecision(decision.proposal, decision.request, 'owner_approved', `Proposal approved: ${rq.title}`);
     return res.status(201).json({ ok: true, data: project });
   }
 
-  await notifyProposalDecision(p, rq, 'owner_declined', `Proposal declined by the Agency Owner: ${rq.title}`);
-  return res.json({ ok: true, data: p });
+  await notifyProposalDecision(decision.proposal, decision.request, 'owner_declined', `Proposal declined by the Agency Owner: ${rq.title}`);
+  return res.json({ ok: true, data: decision.proposal });
 }
 
 r.post(
@@ -443,6 +446,39 @@ r.post(
   requireRole('agency'),
   wrap((req, res) => ownerDecision(req, res, false)),
 );
+
+// Claim the request, not just the proposal: concurrent submissions may already
+// have left multiple proposals for a single request. The conditional update is
+// atomic on standalone MongoDB and only its winner may create a project.
+async function claimProposalDecision(p, rq, { status, requestStatuses, conflict, proposalFields = {} }) {
+  if (!requestStatuses.includes(rq.status)) {
+    throw new HttpError(409, conflict);
+  }
+
+  const request = await CollaborationRequest.findOneAndUpdate(
+    { _id: rq._id, status: rq.status },
+    { $set: { status } },
+    { new: true, runValidators: true },
+  );
+  if (!request) throw new HttpError(409, conflict);
+
+  const proposal = await Proposal.findOneAndUpdate(
+    { _id: p._id, status: p.status },
+    { $set: { status, ...proposalFields } },
+    { new: true, runValidators: true },
+  );
+  if (!proposal) {
+    // The proposal changed before our write; release our claim, but only if
+    // the request still has the state and timestamp we wrote.
+    await CollaborationRequest.updateOne(
+      { _id: request._id, status, updatedAt: request.updatedAt },
+      { $set: { status: rq.status } },
+    );
+    throw new HttpError(409, conflict);
+  }
+
+  return { proposal, request };
+}
 
 async function createProjectFromProposal(p, rq) {
   return Project.create({
