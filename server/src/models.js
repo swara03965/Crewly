@@ -171,7 +171,18 @@ export const Proposal = model(
   new Schema(
     {
       request: ref('CollaborationRequest', { index: true }),
-      creator: ref('User'),
+      // Legacy proposals are creator requests. Manager requests have no creator.
+      creator: ref('User', {
+        required() { return this.requesterRole !== 'manager'; },
+      }),
+      requester: ref('User', {
+        required() { return this.requesterRole === 'manager'; },
+      }),
+      requesterRole: {
+        type: String,
+        enum: ['creator', 'manager'],
+        default: 'creator',
+      },
       provider: ref('User'),
       price: { type: Number, required: true, min: 0 },
       deliveryDays: { type: Number, min: 1, max: 365, default: 7 },

@@ -294,7 +294,10 @@ r.post(
     const p = await Proposal.create({
       ...d,
       request: rq.id,
-      creator: rq.creator,
+      requesterRole: rq.requesterRole,
+      ...(rq.requesterRole === 'manager'
+        ? { requester: rq.requester }
+        : { creator: rq.creator, requester: rq.requester || rq.creator }),
       provider: req.user.id,
     });
     rq.status = 'proposal_sent';
@@ -495,7 +498,7 @@ r.get(
     const items = await Project.find({ [ownerField]: req.user.id })
       .sort('-updatedAt')
       .limit(50)
-      .populate('creator provider', 'name')
+      .populate('creator provider requester', 'name')
       .populate('client', 'name contactEmail')
       .lean();
 

@@ -7,7 +7,7 @@
     "start": "node src/server.js",
     "seed": "node src/seed.js",
     "test": "node --test test/*.test.mjs",
-    "test:flows": "node --test test/flows.test.mjs",
+    "test:flows": "node --test test/*flows.test.mjs",
     "test:nodb": "node --test test/nodb.test.mjs"
   },
   "dependencies": {
