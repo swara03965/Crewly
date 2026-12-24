@@ -101,6 +101,7 @@ export default function Dashboard() {
     );
 
   const isC = user.role === "creator";
+  const contactFor = (item: any) => isC ? item.provider : item.requester ?? item.creator;
 
   const propose = (id: string) => (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -122,7 +123,8 @@ export default function Dashboard() {
     e.currentTarget.reset();
   };
 
-  const openChat = async (partnerId: string) => {
+  const openChat = async (partnerId?: string) => {
+    if (!partnerId) return;
     try {
       const r = await api("/conversations", {
         method: "POST",
@@ -233,16 +235,15 @@ export default function Dashboard() {
                   </span>
                 </div>
                 <p className="mt-1 text-sm font-bold">
-                  {isC ? `To ${q.provider?.name}` : `From ${q.creator?.name}`} ·
+                  {isC ? "To" : "From"} {contactFor(q)?.name ?? "Unknown"} ·
                   budget {formatINR(q.budget)}
                   {q.deadline ? ` · due ${q.deadline.slice(0, 10)}` : ""}
                 </p>
                 <p className="mt-2">{q.brief}</p>
                 <button
                   className="btn btn-alt mt-3"
-                  onClick={() =>
-                    openChat(isC ? q.provider._id : q.creator._id)
-                  }
+                  disabled={!contactFor(q)?._id}
+                  onClick={() => openChat(contactFor(q)?._id)}
                 >
                   Message
                 </button>
@@ -338,7 +339,7 @@ export default function Dashboard() {
               </div>
             )}
             {projs.map((p) => {
-              const partner = isC ? p.provider : p.creator;
+              const partner = contactFor(p);
               const inv = pay.items.find(
                 (i: any) => String(i.project) === String(p._id),
               );
@@ -352,7 +353,7 @@ export default function Dashboard() {
                   </div>
                   <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
                     <p className="text-sm font-bold">
-                      {isC ? "Provider" : "Creator"}: {partner?.name} · Agreed{" "}
+                      {isC ? "Provider" : p.requesterRole === "manager" ? "Manager" : "Creator"}: {partner?.name ?? "Unknown"} · Agreed{" "}
                       {formatINR(p.budget)}
                     </p>
                     {partner?._id && (
