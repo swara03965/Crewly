@@ -39,6 +39,7 @@ r.patch(
         name,
         email: req.user.email,
         role: req.user.role,
+        isDemo: !!req.user.isDemo,
       },
     });
   }),

@@ -3,6 +3,7 @@ import { Navigate } from "react-router-dom";
 
 import { api } from "../api";
 import { useAuth } from "../auth";
+import { formatINR } from "../brand";
 
 const msg = (x: any) =>
   x.message +
@@ -210,7 +211,7 @@ export function AgencyDashboard() {
                       Manager: {q.requester?.name || "Unknown"} · Client: {q.client?.name || "Unknown"} · Provider: {q.provider?.name || "Unknown"}
                     </p>
                     <p className="mt-2">{p.message || "No proposal message."}</p>
-                    <p className="mt-2 font-bold">₹{p.price} · {p.deliveryDays} days</p>
+                    <p className="mt-2 font-bold">{formatINR(p.price)} · {p.deliveryDays} days</p>
                     <div className="mt-3 flex flex-wrap gap-2">
                       <button className="btn" onClick={() => run(() => api(`/proposals/${p._id}/owner-approve`, { method: "POST" }))}>
                         Approve proposal
@@ -574,13 +575,13 @@ export function AgencyTeam() {
       <>
         <h1 className="text-6xl">Team</h1>
         <p className="mt-2 font-bold">
-          Invite existing provider accounts by email. They must accept before
-          they can see assigned work.
+          Invite a manager, creator, or provider by email. They must accept
+          before they can see assigned work.
         </p>
         <Err e={err} />
 
         <form
-          className="card mt-6 flex gap-2 p-4"
+          className="card mt-6 flex flex-wrap gap-2 p-4"
           onSubmit={(e: FormEvent<HTMLFormElement>) => {
             e.preventDefault();
             const el = e.currentTarget;
@@ -600,13 +601,14 @@ export function AgencyTeam() {
             name="email"
             type="email"
             required
-            placeholder="provider@email"
-            aria-label="Provider email"
-            className="input"
+            placeholder="teammate@email"
+            aria-label="Teammate email"
+            className="input flex-1"
           />
-          <select name="role" className="input" aria-label="Invite role" defaultValue="manager">
+          <select name="role" className="input w-auto" aria-label="Invite role" defaultValue="manager">
             <option value="manager">Manager</option>
             <option value="creator">Creator</option>
+            <option value="provider">Provider</option>
           </select>
           <button className="btn">Invite</button>
         </form>

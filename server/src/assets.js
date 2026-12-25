@@ -28,7 +28,10 @@ const SIG = {
 
 const r = Router();
 const oid = z.string().regex(/^[a-f\d]{24}$/i, 'Invalid id');
-const part = (p, u) => [String(p.creator), String(p.provider)].includes(u.id);
+const part = (p, u) =>
+  [String(p.creator), String(p.provider), String(p.requester)].includes(u.id);
+const isClientUser = (p, u) =>
+  [String(p.creator), String(p.requester)].includes(u.id);
 
 async function proj(req) {
   const p = await Project.findById(oid.parse(req.params.id));
@@ -63,7 +66,7 @@ r.post(
   express.raw({ type: () => true, limit: MAX }),
   wrap(async (req, res) => {
     const p = await proj(req);
-    if (!['active', 'in_review'].includes(p.status)) {
+    if (!['active', 'accepted', 'in_progress', 'in_review'].includes(p.status)) {
       throw new HttpError(409, 'Project is closed');
     }
 
@@ -94,11 +97,12 @@ r.post(
     await fs.writeFile(path.join(DIR, key), buf, { flag: 'wx' }); // throws (500) if not saved
 
     let a;
+    const isClient = isClientUser(p, req.user);
     try {
       a = await Asset.create({
         project: p._id,
         uploader: req.user._id,
-        kind: String(p.creator) === req.user.id ? 'reference' : 'deliverable',
+        kind: isClient ? 'reference' : 'deliverable',
         originalName: cleanName(req.query.name),
         mime,
         size: buf.length,
@@ -109,8 +113,8 @@ r.post(
       throw e;
     }
 
-    if (a.kind === 'deliverable') {
-      notify(p.creator, 'asset', `New deliverable on ${p.title}`, '/dashboard');
+    if (a.kind === 'deliverable' && (p.creator || p.requester)) {
+      notify(p.creator || p.requester, 'asset', `New deliverable on ${p.title}`, '/dashboard');
     }
     res.status(201).json({ ok: true, data: a });
   }),
@@ -157,7 +161,7 @@ r.patch(
       })
       .parse(req.body);
 
-    if (String(p.creator) !== req.user.id) {
+    if (!isClientUser(p, req.user)) {
       throw new HttpError(403, 'Only the creator can review deliverables');
     }
     if (a.kind !== 'deliverable' || a.status !== 'submitted') {

@@ -12,9 +12,13 @@ const oid = z.string().regex(/^[a-f\d]{24}$/i, 'Invalid id');
 r.get(
   '/payments',
   auth,
-  requireRole('creator', 'provider'),
+  requireRole('creator', 'manager', 'provider'),
   wrap(async (req, res) => {
-    const items = await PaymentRecord.find({ [req.user.role]: req.user.id })
+    const filter =
+      req.user.role === 'provider'
+        ? { provider: req.user.id }
+        : { $or: [{ creator: req.user.id }, { requester: req.user.id }] };
+    const items = await PaymentRecord.find(filter)
       .sort('-createdAt')
       .limit(200)
       .lean();
@@ -55,20 +59,24 @@ r.post(
       throw new HttpError(409, 'This project already has an invoice');
     }
 
+    const clientUser = p.creator || p.requester;
     const rec = await PaymentRecord.create({
       project: p._id,
-      creator: p.creator,
+      creator: clientUser,
+      requester: p.requester,
       provider: p.provider,
       amount: p.budget,
       invoiceNumber: `INV-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
     });
 
-    notify(
-      p.creator,
-      'invoice',
-      `Invoice ${rec.invoiceNumber} for ${p.title}`,
-      '/dashboard',
-    );
+    if (clientUser) {
+      notify(
+        clientUser,
+        'invoice',
+        `Invoice ${rec.invoiceNumber} for ${p.title}`,
+        '/dashboard',
+      );
+    }
     res.status(201).json({ ok: true, data: rec });
   }),
 );
@@ -76,7 +84,7 @@ r.post(
 r.post(
   '/payments/:id/pay-demo',
   auth,
-  requireRole('creator'),
+  requireRole('creator', 'manager'),
   wrap(async (req, res) => {
     if (process.env.PAYMENTS_DEMO !== 'true') {
       throw new HttpError(
@@ -86,7 +94,11 @@ r.post(
     }
 
     const rec = await PaymentRecord.findOneAndUpdate(
-      { _id: oid.parse(req.params.id), creator: req.user.id, status: 'invoiced' },
+      {
+        _id: oid.parse(req.params.id),
+        $or: [{ creator: req.user.id }, { requester: req.user.id }],
+        status: 'invoiced',
+      },
       { status: 'paid_demo', paidAt: new Date() },
       { new: true },
     );

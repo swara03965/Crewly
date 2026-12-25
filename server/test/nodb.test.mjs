@@ -74,6 +74,15 @@ test('forged token is rejected', async () =>
     401,
   ));
 
+test('auth endpoints work behind proxy headers without rate-limit crash', async () => {
+  const res = await s.call('/auth/login', {
+    method: 'POST',
+    body: { email: 'bad', password: 'x' },
+    headers: { 'X-Forwarded-For': '203.0.113.10' },
+  });
+  assert.equal(res.status, 400);
+});
+
 test('discover rejects invalid sort', async () =>
   assert.equal((await s.call('/providers?sort=$where')).status, 400));
 

@@ -468,3 +468,126 @@ test('agency: members see only assigned work', async () => {
   await request(`/agency/team/${membership._id}`, { method: 'DELETE', token: a.token });
   await request('/agency/clients', { token: m.token }, 404);
 });
+
+test('manager request -> provider proposal -> owner approval -> project completion & review', async () => {
+  const a = await join('MgrAgy', 'agency');
+  const mgr = await join('MgrUser', 'manager');
+  const prov = await join('MgrProv', 'provider');
+  const profile = (await s.call('/providers?limit=50')).json.data.find(
+    (x) => x.user.name === 'MgrProv',
+  );
+
+  assert.equal(
+    (
+      await s.call('/agency', {
+        method: 'POST',
+        token: a.token,
+        body: { name: 'Mgr Studio' },
+      })
+    ).status,
+    201,
+  );
+  const invRes = await s.call('/agency/team/invite', {
+    method: 'POST',
+    token: a.token,
+    body: { email: 'mgruser@x.co', role: 'manager' },
+  });
+  assert.equal(invRes.status, 201);
+  const invs = (await s.call('/invitations', { token: mgr.token })).json.data;
+  assert.equal(
+    (
+      await s.call(`/invitations/${invs[0]._id}/accept`, {
+        method: 'POST',
+        token: mgr.token,
+      })
+    ).status,
+    200,
+  );
+
+  const client = (
+    await s.call('/agency/clients', {
+      method: 'POST',
+      token: a.token,
+      body: { name: 'Mgr Client', assignedTo: [mgr.user.id] },
+    })
+  ).json.data;
+
+  const rq = await s.call('/requests', {
+    method: 'POST',
+    token: mgr.token,
+    body: {
+      providerProfileId: profile._id,
+      clientId: client._id,
+      title: 'Manager Edit Brief',
+      brief: 'Edit four YouTube shorts for client campaign',
+      budget: 5000,
+    },
+  });
+  assert.equal(rq.status, 201);
+
+  const pr = await s.call(`/requests/${rq.json.data._id}/proposals`, {
+    method: 'POST',
+    token: prov.token,
+    body: { price: 5000, deliveryDays: 3, message: 'Ready to deliver' },
+  });
+  assert.equal(pr.status, 201);
+
+  assert.equal(
+    (
+      await s.call(`/proposals/${pr.json.data._id}/request-owner-approval`, {
+        method: 'POST',
+        token: mgr.token,
+      })
+    ).status,
+    200,
+  );
+
+  const approved = await s.call(
+    `/proposals/${pr.json.data._id}/owner-approve`,
+    { method: 'POST', token: a.token },
+  );
+  assert.equal(approved.status, 201);
+  assert.equal(approved.json.data.status, 'active');
+
+  const projId = approved.json.data._id;
+  assert.equal(
+    (
+      await s.call(`/projects/${projId}/tasks`, {
+        method: 'POST',
+        token: mgr.token,
+        body: { title: 'Kickoff assets' },
+      })
+    ).status,
+    201,
+  );
+  assert.equal(
+    (
+      await s.call(`/projects/${projId}/status`, {
+        method: 'PATCH',
+        token: prov.token,
+        body: { status: 'in_review' },
+      })
+    ).status,
+    200,
+  );
+  assert.equal(
+    (
+      await s.call(`/projects/${projId}/status`, {
+        method: 'PATCH',
+        token: mgr.token,
+        body: { status: 'completed' },
+      })
+    ).status,
+    200,
+  );
+  assert.equal(
+    (
+      await s.call(`/projects/${projId}/reviews`, {
+        method: 'POST',
+        token: mgr.token,
+        body: { rating: 5, comment: 'Smooth manager workflow' },
+      })
+    ).status,
+    201,
+  );
+});

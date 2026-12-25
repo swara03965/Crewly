@@ -248,17 +248,28 @@ r.post(
 r.post(
   '/requests/:id/cancel',
   auth,
-  requireRole('creator'),
+  requireRole('creator', 'manager'),
   wrap(async (req, res) => {
-    const rq = await ownedRequest(req.params.id, req.user, 'creator');
-    if (!['pending', 'proposal_sent'].includes(rq.status)) {
+    const rq = await CollaborationRequest.findOne({
+      _id: oid.parse(req.params.id),
+      ...(req.user.role === 'creator'
+        ? { creator: req.user.id }
+        : { requester: req.user.id }),
+    });
+    if (!rq) {
+      throw new HttpError(404, 'Request not found');
+    }
+    if (!['pending', 'proposal_sent', 'revision_requested', 'pending_owner_approval'].includes(rq.status)) {
       throw new HttpError(409, 'Request can no longer be cancelled');
     }
 
     rq.status = 'cancelled';
     await rq.save();
     await Proposal.updateMany(
-      { request: rq.id, status: 'submitted' },
+      {
+        request: rq.id,
+        status: { $in: ['submitted', 'changes_requested', 'pending_owner_approval'] },
+      },
       { status: 'declined' },
     );
 
@@ -281,7 +292,7 @@ r.post(
     const rq = await ownedRequest(req.params.id, req.user, 'provider');
     const d = prop.parse(req.body);
 
-    if (!['pending', 'proposal_sent'].includes(rq.status)) {
+    if (!['pending', 'proposal_sent', 'revision_requested'].includes(rq.status)) {
       throw new HttpError(409, 'Request is closed');
     }
     if (await Proposal.exists({
@@ -568,7 +579,8 @@ const taskBody = z.object({
   priority: z.enum(['low', 'medium', 'high']).default('medium'),
   dueDate: z.coerce.date().optional(),
 });
-const open = (p) => ['active', 'in_review'].includes(p.status);
+const ACTIVE = ['active', 'accepted', 'in_progress'];
+const open = (p) => [...ACTIVE, 'in_review'].includes(p.status);
 
 r.post(
   '/projects/:id/tasks',
@@ -616,9 +628,13 @@ r.patch(
   }),
 );
 
-// provider submits for review; creator approves (completes) or requests a revision
+// provider submits for review; creator/manager approves (completes) or requests a revision
 const FLOW = {
-  provider: { active: ['in_review'] },
+  provider: {
+    active: ['in_review'],
+    accepted: ['in_review'],
+    in_progress: ['in_review'],
+  },
   creator: { in_review: ['completed', 'active'] },
 };
 
@@ -633,7 +649,8 @@ r.patch(
       })
       .parse(req.body);
 
-    const who = String(p.creator) === req.user.id ? 'creator' : 'provider';
+    const isClient = [String(p.creator), String(p.requester)].includes(req.user.id);
+    const who = isClient ? 'creator' : 'provider';
     if (!FLOW[who][p.status]?.includes(status)) {
       throw new HttpError(
         403,

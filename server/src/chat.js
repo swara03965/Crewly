@@ -50,8 +50,8 @@ r.post(
       $or: [
         { creator: req.user.id, provider: userId },
         { creator: userId, provider: req.user.id },
-        { requesterRole: 'manager', requester: req.user.id, provider: userId },
-        { requesterRole: 'manager', requester: userId, provider: req.user.id },
+        { requester: req.user.id, provider: userId },
+        { requester: userId, provider: req.user.id },
       ],
     });
     if (!other || !linked) {

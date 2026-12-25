@@ -187,7 +187,7 @@ export default function Talent() {
                       ))}
                     </ul>
                   )}
-                  {user?.role === "creator" && (
+                  {(user?.role === "creator" || user?.role === "manager") && (
                     <button
                       type="button"
                       className="btn mt-3 px-3 py-2 text-xs"
@@ -332,7 +332,9 @@ export default function Talent() {
                     ...(deadline ? { deadline } : {}),
                   },
                 });
-                nav("/dashboard");
+                nav(
+                  user?.role === "manager" ? "/manager/dashboard" : "/dashboard",
+                );
               } catch (x: any) {
                 setMsg(
                   x.message +

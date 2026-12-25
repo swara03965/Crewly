@@ -17,6 +17,9 @@ export const auth = wrap(async (req, _res, next) => {
   if (!h.startsWith('Bearer ')) {
     throw new HttpError(401, 'Authentication required');
   }
+  if (!process.env.JWT_SECRET) {
+    throw new HttpError(503, 'Authentication service is not configured');
+  }
 
   let p;
   try {
@@ -50,7 +53,12 @@ export const notFound = (_req, _res, next) =>
   next(new HttpError(404, 'Route not found'));
 
 export const errorHandler = (err, _req, res, _next) => {
-  if (err.name === 'MongooseServerSelectionError' || err.name === 'MongoServerSelectionError') {
+  if (
+    err.name === 'MongooseServerSelectionError' ||
+    err.name === 'MongoServerSelectionError' ||
+    err.name === 'MongoNetworkError' ||
+    (err.name === 'MongoServerError' && err.code === 8000)
+  ) {
     return res.status(503).json({ ok: false, error: 'Database unavailable' });
   }
 

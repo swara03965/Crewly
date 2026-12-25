@@ -17,17 +17,21 @@ export type User = {
 export type GoogleAuthResult = {
   needsRoleSelection?: boolean;
   googleProfile?: { name: string; email: string };
+  user?: User;
 };
 const Ctx = createContext<any>(null);
 export const useAuth = () =>
   useContext(Ctx) as {
     user: User | null;
     loading: boolean;
-    login: (e: string, p: string) => Promise<void>;
+    login: (e: string, p: string) => Promise<User>;
     googleLogin: (credential: string) => Promise<GoogleAuthResult>;
-    completeGoogleSignup: (credential: string, role: "creator" | "manager" | "agency" | "provider") => Promise<void>;
-    demoLogin: (role: "creator" | "manager" | "agency") => Promise<void>;
-    signup: (b: any) => Promise<void>;
+    completeGoogleSignup: (
+      credential: string,
+      role: "creator" | "manager" | "agency" | "provider",
+    ) => Promise<User>;
+    demoLogin: (role: "creator" | "manager" | "agency") => Promise<User>;
+    signup: (b: any) => Promise<User>;
     logout: () => void;
     refreshUser: () => Promise<void>;
   };
@@ -53,9 +57,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     refreshUser();
   }, [refreshUser]);
-  const done = (r: any) => {
+  useEffect(() => {
+    const onUnauthorized = () => setUser(null);
+    window.addEventListener("crewly:unauthorized", onUnauthorized);
+    return () =>
+      window.removeEventListener("crewly:unauthorized", onUnauthorized);
+  }, []);
+  const done = (r: any): User => {
     setToken(r.data.token);
     setUser(r.data.user);
+    return r.data.user;
   };
   return (
     <Ctx.Provider
@@ -71,15 +82,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             }),
           ),
         googleLogin: async (credential: string) => {
-          const response = await api<GoogleAuthResult & { token?: string; user?: User }>("/auth/google", {
+          const response = await api<
+            GoogleAuthResult & { token?: string; user?: User }
+          >("/auth/google", {
             method: "POST",
             body: { credential },
           });
-          if (response.data.token && response.data.user) done(response);
+          if (response.data.token && response.data.user) {
+            done(response);
+          }
           return response.data;
         },
-        completeGoogleSignup: async (credential: string, role: "creator" | "manager" | "agency" | "provider") =>
-          done(await api("/auth/google", { method: "POST", body: { credential, role } })),
+        completeGoogleSignup: async (
+          credential: string,
+          role: "creator" | "manager" | "agency" | "provider",
+        ) =>
+          done(
+            await api("/auth/google", {
+              method: "POST",
+              body: { credential, role },
+            }),
+          ),
         demoLogin: async (role: "creator" | "manager" | "agency") =>
           done(await api("/auth/demo", { method: "POST", body: { role } })),
         signup: async (b: any) =>

@@ -101,7 +101,6 @@ export default function Dashboard() {
     );
 
   const isC = user.role === "creator";
-  const contactFor = (item: any) => isC ? item.provider : item.requester ?? item.creator;
 
   const propose = (id: string) => (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -123,8 +122,7 @@ export default function Dashboard() {
     e.currentTarget.reset();
   };
 
-  const openChat = async (partnerId?: string) => {
-    if (!partnerId) return;
+  const openChat = async (partnerId: string) => {
     try {
       const r = await api("/conversations", {
         method: "POST",
@@ -235,18 +233,27 @@ export default function Dashboard() {
                   </span>
                 </div>
                 <p className="mt-1 text-sm font-bold">
-                  {isC ? "To" : "From"} {contactFor(q)?.name ?? "Unknown"} ·
-                  budget {formatINR(q.budget)}
+                  {isC
+                    ? `To ${q.provider?.name}`
+                    : `From ${q.creator?.name || q.requester?.name || "Client"}${q.client?.name ? ` (${q.client.name})` : ""}`}{" "}
+                  · budget {formatINR(q.budget)}
                   {q.deadline ? ` · due ${q.deadline.slice(0, 10)}` : ""}
                 </p>
                 <p className="mt-2">{q.brief}</p>
-                <button
-                  className="btn btn-alt mt-3"
-                  disabled={!contactFor(q)?._id}
-                  onClick={() => openChat(contactFor(q)?._id)}
-                >
-                  Message
-                </button>
+                {(isC ? q.provider?._id : q.creator?._id || q.requester?._id) && (
+                  <button
+                    className="btn btn-alt mt-3"
+                    onClick={() =>
+                      openChat(
+                        isC
+                          ? q.provider._id
+                          : q.creator?._id || q.requester._id,
+                      )
+                    }
+                  >
+                    Message
+                  </button>
+                )}
                 {q.proposals.map((p: any) => (
                   <div
                     key={p._id}
@@ -274,8 +281,10 @@ export default function Dashboard() {
                   </div>
                 ))}
                 {!isC &&
-                  ["pending", "proposal_sent"].includes(q.status) &&
-                  !q.proposals.some((p: any) => p.status === "submitted") && (
+                  ["pending", "proposal_sent", "revision_requested"].includes(q.status) &&
+                  !q.proposals.some((p: any) =>
+                    ["submitted", "pending_owner_approval"].includes(p.status),
+                  ) && (
                     <form onSubmit={propose(q._id)} className="mt-3 space-y-2">
                       <div className="grid grid-cols-2 gap-2">
                         <input
@@ -339,7 +348,9 @@ export default function Dashboard() {
               </div>
             )}
             {projs.map((p) => {
-              const partner = contactFor(p);
+              const partner = isC ? p.provider : p.creator || p.requester;
+              const isWorking = ["active", "accepted", "in_progress"].includes(p.status);
+              const isOpen = isWorking || p.status === "in_review";
               const inv = pay.items.find(
                 (i: any) => String(i.project) === String(p._id),
               );
@@ -353,7 +364,7 @@ export default function Dashboard() {
                   </div>
                   <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
                     <p className="text-sm font-bold">
-                      {isC ? "Provider" : p.requesterRole === "manager" ? "Manager" : "Creator"}: {partner?.name ?? "Unknown"} · Agreed{" "}
+                      {isC ? "Provider" : "Creator"}: {partner?.name} · Agreed{" "}
                       {formatINR(p.budget)}
                     </p>
                     {partner?._id && (
@@ -419,9 +430,7 @@ export default function Dashboard() {
                             aria-label={`Status for ${t.title}`}
                             className="border-2 border-ink bg-paper px-1.5 py-0.5 text-xs font-bold"
                             value={t.status}
-                            disabled={
-                              !["active", "in_review"].includes(p.status)
-                            }
+                            disabled={!isOpen}
                             onChange={(e) =>
                               run(`/projects/${p._id}/tasks/${t._id}`, {
                                 status: e.target.value,
@@ -454,10 +463,10 @@ export default function Dashboard() {
                   <ProjectAssets
                     projectId={p._id}
                     isCreator={isC}
-                    open={["active", "in_review"].includes(p.status)}
+                    open={isOpen}
                   />
 
-                  {["active", "in_review"].includes(p.status) && (
+                  {isOpen && (
                     <form
                       onSubmit={addTask(p._id)}
                       className="mt-3 flex flex-wrap gap-2"
@@ -548,7 +557,7 @@ export default function Dashboard() {
                     ))}
 
                   <div className="mt-3 flex gap-2">
-                    {!isC && p.status === "active" && (
+                    {!isC && isWorking && (
                       <button
                         className="btn"
                         onClick={() =>
@@ -719,7 +728,7 @@ export function ManagerDashboard() {
                 </p>
                 {request.proposals?.map((proposal: any) => (
                   <div className="mt-3 border-[3px] border-ink p-3" key={proposal._id}>
-                    <b>Proposal ₹{proposal.price}</b> · {proposal.deliveryDays} days · {proposal.status.replaceAll("_", " ")}
+                    <b>Proposal {formatINR(proposal.price)}</b> · {proposal.deliveryDays} days · {proposal.status.replaceAll("_", " ")}
                     <p className="mt-1">{proposal.message}</p>
                     <div className="mt-2 flex flex-wrap gap-2">
                       {proposal.status === "submitted" && (

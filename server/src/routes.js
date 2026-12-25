@@ -15,10 +15,14 @@ const authLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
 });
-const token = (u) =>
-  jwt.sign({ sub: u.id }, process.env.JWT_SECRET, {
+const token = (u) => {
+  if (!process.env.JWT_SECRET) {
+    throw new HttpError(503, 'Authentication service is not configured');
+  }
+  return jwt.sign({ sub: u.id }, process.env.JWT_SECRET, {
     expiresIn: process.env.JWT_EXPIRES_IN || '15m',
   });
+};
 const pub = (u) => ({ id: u.id, name: u.name, email: u.email, role: u.role, isDemo: !!u.isDemo });
 
 const googleRole = z.enum(['creator', 'manager', 'agency', 'provider']);
@@ -42,7 +46,7 @@ async function verifiedGoogle(credential) {
   if (
     claims.aud !== clientId ||
     !['accounts.google.com', 'https://accounts.google.com'].includes(claims.iss) ||
-    claims.email_verified !== 'true' ||
+    String(claims.email_verified) !== 'true' ||
     !claims.sub ||
     !claims.email
   ) {
@@ -90,6 +94,9 @@ r.post(
         passwordHash: await bcrypt.hash(crypto.randomBytes(32).toString('hex'), 12),
         role: d.role,
       });
+      if (u.role === 'provider') {
+        await ProviderProfile.create({ user: u.id });
+      }
     } else {
       if (u.status !== 'active') throw new HttpError(401, 'Account unavailable');
       if (u.googleId && u.googleId !== claims.sub) throw new HttpError(409, 'This Google account is not linked to that email');
@@ -142,7 +149,7 @@ r.post(
       .parse(req.body);
 
     const u = await User.findOne({ email: d.email }).select('+passwordHash');
-    const ok = u && (await bcrypt.compare(d.password, u.passwordHash));
+    const ok = u && u.passwordHash && (await bcrypt.compare(d.password, u.passwordHash));
     if (!ok || u.status !== 'active') {
       throw new HttpError(401, 'Invalid email or password');
     }

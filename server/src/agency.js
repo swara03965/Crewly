@@ -210,14 +210,16 @@ r.post(
     const { email, role } = z
       .object({
         email: z.string().trim().email().toLowerCase(),
-        role: z.enum(['creator', 'manager']).default('creator'),
+        role: z.enum(['creator', 'manager', 'provider']).default('manager'),
       })
       .parse(req.body);
 
     const existing = await User.findOne({ email, status: 'active' });
-    if (existing && await AgencyMembership.exists({ agency: a._id, user: existing._id })) {
+    if (existing && (await AgencyMembership.exists({ agency: a._id, user: existing._id }))) {
       throw new HttpError(409, 'Already invited or a member');
     }
+
+    await AgencyInvitation.deleteMany({ agency: a._id, email, acceptedAt: null });
 
     const rawToken = crypto.randomBytes(32).toString('hex');
     const invitation = await AgencyInvitation.create({
@@ -230,11 +232,17 @@ r.post(
     });
 
     if (existing) {
+      await AgencyMembership.create({
+        agency: a._id,
+        user: existing._id,
+        status: 'invited',
+        memberRole: role,
+      });
       notify(
         existing._id,
         'invite',
         `${a.name} invited you to join their agency`,
-        `/accept-invite?token=${rawToken}`,
+        existing.role === 'provider' ? '/provider/agency' : `/accept-invite?token=${rawToken}`,
       );
     }
 
@@ -246,7 +254,7 @@ r.post(
         role,
         expiresAt: invitation.expiresAt,
         // Replace this with an email provider in production; no secret is persisted in the URL.
-        inviteUrl: `${process.env.CLIENT_ORIGIN}/accept-invite?token=${rawToken}`,
+        inviteUrl: `${process.env.CLIENT_ORIGIN || ''}/accept-invite?token=${rawToken}`,
       },
     });
   }),
@@ -283,13 +291,18 @@ r.get(
   '/invitations',
   auth,
   wrap(async (req, res) => {
-    const [memberships, secure] = await Promise.all([
+    const [memberships, allUserMemberships, secure] = await Promise.all([
       AgencyMembership.find({ user: req.user._id, status: 'invited' }).populate('agency', 'name description'),
+      AgencyMembership.find({ user: req.user._id }).select('agency').lean(),
       AgencyInvitation.find({ email: req.user.email, acceptedAt: null, expiresAt: { $gt: new Date() } }).populate('agency', 'name description'),
     ]);
+    const memberAgencyIds = new Set(allUserMemberships.map((m) => String(m.agency)));
+    const extraInvites = secure
+      .filter((x) => x.agency && !memberAgencyIds.has(String(x.agency._id)))
+      .map((x) => ({ ...x.toObject(), secure: true }));
     res.json({
       ok: true,
-      data: [...memberships, ...secure.map((x) => ({ ...x.toObject(), secure: true }))],
+      data: [...memberships, ...extraInvites],
     });
   }),
 );
@@ -298,9 +311,6 @@ r.post(
   '/invitations/accept',
   auth,
   wrap(async (req, res) => {
-    if (req.user.role === 'provider') {
-      throw new HttpError(403, 'Providers cannot join agency workspaces');
-    }
     const { token } = z.object({ token: z.string().min(40).max(100) }).parse(req.body);
     const invitation = await AgencyInvitation.findOne({
       tokenHash: hashToken(token),
@@ -324,14 +334,15 @@ r.post(
 r.post(
   '/invitations/:id/:action(accept|decline)',
   auth,
-  requireRole('creator', 'manager'),
+  requireRole('creator', 'manager', 'provider'),
   wrap(async (req, res) => {
+    const id = oid.parse(req.params.id);
     const q = {
-      _id: oid.parse(req.params.id),
+      _id: id,
       user: req.user._id,
       status: 'invited',
     };
-    const m =
+    let m =
       req.params.action === 'accept'
         ? await AgencyMembership.findOneAndUpdate(
             q,
@@ -341,7 +352,34 @@ r.post(
         : await AgencyMembership.findOneAndDelete(q);
 
     if (!m) {
-      throw new HttpError(404, 'Invitation not found');
+      const inv = await AgencyInvitation.findOne({
+        _id: id,
+        email: req.user.email,
+        acceptedAt: null,
+        expiresAt: { $gt: new Date() },
+      });
+      if (!inv) {
+        throw new HttpError(404, 'Invitation not found');
+      }
+      if (req.params.action === 'accept') {
+        m = await AgencyMembership.findOneAndUpdate(
+          { agency: inv.agency, user: req.user._id },
+          { $set: { status: 'active', memberRole: inv.role } },
+          { upsert: true, new: true, setDefaultsOnInsert: true },
+        );
+        inv.acceptedAt = new Date();
+        await inv.save();
+      } else {
+        await inv.deleteOne();
+        return res.json({ ok: true, data: { id: inv.id } });
+      }
+    } else if (req.params.action === 'accept') {
+      await AgencyInvitation.updateMany(
+        { agency: m.agency, email: req.user.email, acceptedAt: null },
+        { acceptedAt: new Date() },
+      );
+    } else {
+      await AgencyInvitation.deleteMany({ agency: m.agency, email: req.user.email, acceptedAt: null });
     }
 
     res.json({ ok: true, data: m });

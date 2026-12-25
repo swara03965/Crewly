@@ -171,18 +171,7 @@ export const Proposal = model(
   new Schema(
     {
       request: ref('CollaborationRequest', { index: true }),
-      // Legacy proposals are creator requests. Manager requests have no creator.
-      creator: ref('User', {
-        required() { return this.requesterRole !== 'manager'; },
-      }),
-      requester: ref('User', {
-        required() { return this.requesterRole === 'manager'; },
-      }),
-      requesterRole: {
-        type: String,
-        enum: ['creator', 'manager'],
-        default: 'creator',
-      },
+      creator: ref('User', { required: false }),
       provider: ref('User'),
       price: { type: Number, required: true, min: 0 },
       deliveryDays: { type: Number, min: 1, max: 365, default: 7 },
@@ -438,7 +427,8 @@ export const PaymentRecord = model(
   new Schema(
     {
       project: ref('Project', { unique: true }),
-      creator: ref('User', { index: true }),
+      creator: ref('User', { index: true, required: false }),
+      requester: ref('User', { index: true, required: false }),
       provider: ref('User', { index: true }),
       amount: { type: Number, required: true, min: 0 }, // copied from project.budget on the server
       invoiceNumber: { type: String, required: true, unique: true },
@@ -479,7 +469,7 @@ export const AgencyMembership = model(
       },
       memberRole: {
         type: String,
-        enum: ['creator', 'manager'],
+        enum: ['creator', 'manager', 'provider'],
         default: 'creator',
       },
     },
@@ -493,7 +483,7 @@ export const AgencyInvitation = model(
     {
       agency: ref('Agency', { index: true }),
       email: { type: String, required: true, lowercase: true, trim: true },
-      role: { type: String, enum: ['creator', 'manager'], required: true },
+      role: { type: String, enum: ['creator', 'manager', 'provider'], required: true },
       tokenHash: { type: String, required: true, unique: true },
       invitedBy: ref('User'),
       expiresAt: { type: Date, required: true, index: true },

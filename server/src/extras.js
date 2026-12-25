@@ -17,7 +17,7 @@ async function visible(user) {
   // owner, assignee, or participant of the linked project
   const ids = (
     await Project.find({
-      $or: [{ creator: user.id }, { provider: user.id }],
+      $or: [{ creator: user.id }, { provider: user.id }, { requester: user.id }],
     }).select('_id')
   ).map((p) => p._id);
 
@@ -50,13 +50,11 @@ async function checkLinks(d, user) {
 
   if (d.project) {
     const p = await Project.findById(d.project);
-    if (!p || ![String(p.creator), String(p.provider)].includes(user.id)) {
+    const parts = p ? [String(p.creator), String(p.provider), String(p.requester)] : [];
+    if (!p || !parts.includes(user.id)) {
       throw new HttpError(404, 'Project not found');
     }
-    if (
-      d.assignee &&
-      ![String(p.creator), String(p.provider)].includes(d.assignee)
-    ) {
+    if (d.assignee && !parts.includes(d.assignee)) {
       throw new HttpError(400, 'Assignee must be a project participant');
     }
   }
@@ -184,7 +182,7 @@ r.post(
   auth,
   wrap(async (req, res) => {
     const p = await Project.findById(oid.parse(req.params.id));
-    if (!p || ![String(p.creator), String(p.provider)].includes(req.user.id)) {
+    if (!p || ![String(p.creator), String(p.provider), String(p.requester)].includes(req.user.id)) {
       throw new HttpError(404, 'Project not found');
     }
     if (p.status !== 'completed') {
@@ -192,7 +190,7 @@ r.post(
     }
 
     const reviewee =
-      String(p.creator) === req.user.id ? p.provider : p.creator; // derived server-side
+      String(p.provider) === req.user.id ? p.creator || p.requester : p.provider; // derived server-side
     const review = await Review.create({
       ...rev.parse(req.body),
       project: p._id,

@@ -38,6 +38,16 @@ export async function api<T = any>(
   }
   const j = await res.json().catch(() => ({}));
   if (!res.ok) {
+    if (
+      res.status === 401 &&
+      !path.startsWith("/auth/login") &&
+      !path.startsWith("/auth/google") &&
+      !path.startsWith("/auth/demo") &&
+      !path.startsWith("/auth/change-password")
+    ) {
+      setToken(null);
+      window.dispatchEvent(new Event("crewly:unauthorized"));
+    }
     const e = new ApiError(j.error || "Request failed");
     e.details = j.details;
     throw e;

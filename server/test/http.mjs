@@ -10,12 +10,13 @@ export async function start() {
   });
 
   const base = `http://127.0.0.1:${srv.address().port}/api`;
-  const call = async (path, { method = 'GET', body, token } = {}) => {
+  const call = async (path, { method = 'GET', body, token, headers = {} } = {}) => {
     const res = await fetch(base + path, {
       method,
       headers: {
         'Content-Type': 'application/json',
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...headers,
       },
       body: body && JSON.stringify(body),
     });
