@@ -99,7 +99,7 @@ export default function Messages() {
                   </div>
                 ))}
               </div>
-              <form onSubmit={send} className="mt-3 flex gap-2">
+              <form onSubmit={send} className="mt-3 flex flex-col gap-2 sm:flex-row">
                 <input
                   name="body"
                   required
@@ -107,7 +107,7 @@ export default function Messages() {
                   aria-label="Message"
                   className="input"
                 />
-                <button className="btn">Send</button>
+                <button className="btn w-full sm:w-auto">Send</button>
               </form>
             </>
           )}
